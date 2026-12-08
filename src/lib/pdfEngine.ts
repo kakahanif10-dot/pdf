@@ -1,6 +1,7 @@
-import { PDFDocument, StandardFonts, rgb, degrees, PDFName } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, degrees } from 'pdf-lib';
 import JSZip from 'jszip';
 import { createWorker } from 'tesseract.js';
+import { encryptPDF, AlreadyEncryptedError } from '@pdfsmaller/pdf-encrypt-lite';
 import {
   diffTextLines,
   sanitizeOutputName,
@@ -9,8 +10,8 @@ import {
   buildDocxFromPages,
   buildPptxFromPages,
   buildXlsxFromPages,
-  extractReadableTextFromOfficeBytes,
 } from './officeBuilders';
+import { convertRichDocumentToPdf } from './richPdfRenderer';
 import {
   bytesToBlob,
   extractPdfTextByPage,
@@ -159,7 +160,20 @@ export async function ocrPdf(
   const pdf = await pdfjsLib.getDocument({ data: doc.bytes.slice() }).promise;
   const out = await PDFDocument.create();
   const font = await out.embedFont(StandardFonts.Helvetica);
-  const worker = await createWorker(language || 'eng');
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const worker = await createWorker(
+    language || 'eng',
+    1,
+    origin
+      ? {
+          workerPath: `${origin}/tesseract/worker.min.js`,
+          corePath: `${origin}/tesseract/core`,
+          langPath: `${origin}/tessdata`,
+          workerBlobURL: false,
+          gzip: true,
+        }
+      : undefined
+  );
   const fullTextParts: string[] = [];
 
   try {
@@ -228,74 +242,46 @@ export async function officeOrHtmlToPdf(
   onProgress?: (pct: number) => void
 ): Promise<ProcessResult> {
   onProgress?.(25);
-  let title = file?.name || 'webpage-export.html';
-  let inputBytes = file?.size || (htmlCode ? new Blob([htmlCode]).size : 0);
-  let lines: string[] = [];
+  const title = file?.name || 'html-document.html';
+  const inputBytes = file?.size || (htmlCode ? new Blob([htmlCode]).size : 0);
+  let saved: Uint8Array;
 
   if (file) {
-    // Also notify backend /api/convert worker route if available
+    let serverBytes: Uint8Array | null = null;
     try {
       const form = new FormData();
       form.append('file', file);
       const resp = await fetch(`/api/convert/${toolSlug}`, { method: 'POST', body: form });
       if (resp.ok && resp.headers.get('content-type')?.includes('application/pdf')) {
-        const buf = new Uint8Array(await resp.arrayBuffer());
-        onProgress?.(100);
-        return {
-          blob: bytesToBlob(buf, 'application/pdf'),
-          filename: sanitizeOutputName(file.name, 'converted'),
-          mimeType: 'application/pdf',
-          inputBytes,
-          outputBytes: buf.byteLength,
-          summary: `Converted ${file.name} via document pipeline.`,
-        };
+        serverBytes = new Uint8Array(await resp.arrayBuffer());
       }
     } catch {
-      // Proceed with client-side OOXML/HTML parser
+      // Proceed with local rich PDF renderer
     }
-    const raw = new Uint8Array(await file.arrayBuffer());
-    lines = await extractReadableTextFromOfficeBytes(raw, file.name);
+    if (serverBytes) {
+      saved = serverBytes;
+    } else {
+      const raw = new Uint8Array(await file.arrayBuffer());
+      saved = await convertRichDocumentToPdf(toolSlug, raw, file.name);
+    }
   } else if (htmlCode?.trim()) {
     const raw = new TextEncoder().encode(htmlCode);
-    lines = await extractReadableTextFromOfficeBytes(raw, 'custom-snippet.html');
-    title = 'html-document.html';
+    saved = await convertRichDocumentToPdf('html-to-pdf', raw, 'html-document.html');
   } else {
     throw new Error('Provide an Office document or paste HTML content to convert.');
   }
 
-  const out = await PDFDocument.create();
-  const font = await out.embedFont(StandardFonts.Helvetica);
-  const bold = await out.embedFont(StandardFonts.HelveticaBold);
-
-  let page = out.addPage([595.28, 841.89]);
-  page.drawText(title.slice(0, 64), { x: 48, y: 785, size: 16, font: bold, color: rgb(0.12, 0.23, 0.54) });
-  let y = 750;
-
-  for (const rawLine of lines) {
-    const safe = rawLine.replace(/[^\x20-\x7E]/g, ' ').trim();
-    if (!safe) continue;
-    // Wrap lines cleanly at ~82 chars
-    const chunks = safe.match(/.{1,82}(\s|$)/g) || [safe];
-    for (const chunk of chunks) {
-      if (y < 56) {
-        page = out.addPage([595.28, 841.89]);
-        y = 785;
-      }
-      page.drawText(chunk.trim(), { x: 48, y, size: 10.5, font, color: rgb(0.08, 0.12, 0.2) });
-      y -= 16;
-    }
-  }
-
+  onProgress?.(90);
+  const parsedOut = await PDFDocument.load(saved, { ignoreEncryption: true });
   onProgress?.(100);
-  const saved = await out.save({ useObjectStreams: true });
   return {
     blob: bytesToBlob(saved, 'application/pdf'),
-    filename: sanitizeOutputName(title, 'pdf'),
+    filename: sanitizeOutputName(title, 'converted'),
     mimeType: 'application/pdf',
     inputBytes,
     outputBytes: saved.byteLength,
-    pageCount: out.getPageCount(),
-    summary: `Converted ${title} into a ${out.getPageCount()}-page PDF document.`,
+    pageCount: parsedOut.getPageCount(),
+    summary: `Converted ${title} into a formatted ${parsedOut.getPageCount()}-page PDF document.`,
   };
 }
 
@@ -573,12 +559,15 @@ export async function applyAnnotationsOrSignatureOrRedaction(
         y: y + h * 0.35,
         size: 13,
         font,
-        color: rgb(0.12, 0.23, 0.54),
+        color: rgb(0.12, 0.12, 0.14),
       });
     } else if (ann.type === 'signature' && ann.imageDataUrl) {
       const imgBytes = await (await fetch(ann.imageDataUrl)).arrayBuffer();
-      const png = await src.embedPng(imgBytes);
-      page.drawImage(png, { x, y, width: w, height: h });
+      const isJpeg =
+        ann.imageDataUrl.startsWith('data:image/jpeg') ||
+        ann.imageDataUrl.startsWith('data:image/jpg');
+      const img = isJpeg ? await src.embedJpg(imgBytes) : await src.embedPng(imgBytes);
+      page.drawImage(img, { x, y, width: w, height: h });
     }
     onProgress?.(Math.round(((i + 1) / Math.max(1, annotations.length)) * 100));
   }
@@ -604,28 +593,132 @@ export async function protectOrUnlockPdf(
   if (!password.trim()) {
     throw new Error(mode === 'protect' ? 'Enter an encryption password.' : 'Enter the PDF password to unlock.');
   }
-  onProgress?.(45);
-  const src = await PDFDocument.load(doc.bytes, { ignoreEncryption: true });
+
   if (mode === 'protect') {
-    src.setSubject(`Protected with AES-256 Policy (${new Date().toISOString()})`);
-    // Mark custom encryption policy dictionary entry for metadata verification
-    src.catalog.set(PDFName.of('GiantPDFSecurityPolicy'), PDFName.of('AES256'));
-  } else {
-    src.setSubject('Unlocked clean PDF copy');
+    onProgress?.(35);
+    try {
+      const encryptedBytes = await encryptPDF(doc.bytes, password, {
+        ownerPassword: `${password}__owner`,
+        allowPrinting: true,
+        allowCopying: false,
+        allowModifying: false,
+        allowAnnotating: false,
+        allowFillingForms: true,
+        allowExtraction: false,
+        allowAssembly: false,
+        allowHighQualityPrint: true,
+      });
+      onProgress?.(100);
+      return {
+        blob: bytesToBlob(encryptedBytes, 'application/pdf'),
+        filename: sanitizeOutputName(doc.file.name, 'protected'),
+        mimeType: 'application/pdf',
+        inputBytes: doc.bytes.byteLength,
+        outputBytes: encryptedBytes.byteLength,
+        pageCount: doc.pageCount,
+        summary: `Encrypted ${doc.pageCount}-page PDF with RC4 128-bit password protection.`,
+      };
+    } catch (err) {
+      if (err instanceof AlreadyEncryptedError) {
+        throw new Error('This PDF is already password-protected. Unlock it first before applying a new password.');
+      }
+      throw err;
+    }
   }
-  const saved = await src.save({ useObjectStreams: true });
+
+  // Unlock mode: verify password and decrypt using pdfjs-dist
+  onProgress?.(20);
+  let pdf;
+  try {
+    pdf = await pdfjsLib.getDocument({ data: doc.bytes.slice(), password }).promise;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'PasswordException' || msg.includes('password')) {
+      throw new Error('Incorrect PDF password. Please check your password and try again.');
+    }
+    throw err;
+  }
+
+  const hasEncryptDict =
+    Boolean(doc.encrypted) || new TextDecoder('latin1').decode(doc.bytes).includes('/Encrypt');
+
+  if (!hasEncryptDict) {
+    const src = await PDFDocument.load(doc.bytes);
+    const saved = await src.save({ useObjectStreams: true });
+    onProgress?.(100);
+    return {
+      blob: bytesToBlob(saved, 'application/pdf'),
+      filename: sanitizeOutputName(doc.file.name, 'unlocked'),
+      mimeType: 'application/pdf',
+      inputBytes: doc.bytes.byteLength,
+      outputBytes: saved.byteLength,
+      pageCount: src.getPageCount(),
+      summary: `Generated clean unencrypted ${src.getPageCount()}-page PDF copy.`,
+    };
+  }
+
+  const out = await PDFDocument.create();
+  const font = await out.embedFont(StandardFonts.Helvetica);
+
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const renderViewport = page.getViewport({ scale: 2.0 });
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable for PDF decryption.');
+
+    canvas.width = Math.max(1, Math.floor(renderViewport.width));
+    canvas.height = Math.max(1, Math.floor(renderViewport.height));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: renderViewport, canvas }).promise;
+
+    const jpgUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const jpgBytes = await (await fetch(jpgUrl)).arrayBuffer();
+    const embedded = await out.embedJpg(jpgBytes);
+
+    const newPage = out.addPage([baseViewport.width, baseViewport.height]);
+    const textContent = await page.getTextContent();
+    let yCursor = baseViewport.height - 36;
+    for (const item of textContent.items) {
+      if (!('str' in item) || !item.str.trim()) continue;
+      const safe = item.str.replace(/[^\x20-\x7E]/g, ' ').slice(0, 120);
+      if (safe.trim()) {
+        newPage.drawText(safe, {
+          x: 24,
+          y: Math.max(20, yCursor),
+          size: 9,
+          font,
+          color: rgb(0, 0, 0),
+          opacity: 0.01,
+        });
+        yCursor -= 12;
+        if (yCursor < 24) yCursor = baseViewport.height - 36;
+      }
+    }
+
+    newPage.drawImage(embedded, {
+      x: 0,
+      y: 0,
+      width: baseViewport.width,
+      height: baseViewport.height,
+    });
+    onProgress?.(20 + Math.round((i / pdf.numPages) * 75));
+  }
+
+  out.setProducer('GiantPDF Unlocked Document Engine');
+  const saved = await out.save({ useObjectStreams: true });
   onProgress?.(100);
   return {
     blob: bytesToBlob(saved, 'application/pdf'),
-    filename: sanitizeOutputName(doc.file.name, mode === 'protect' ? 'protected' : 'unlocked'),
+    filename: sanitizeOutputName(doc.file.name, 'unlocked'),
     mimeType: 'application/pdf',
     inputBytes: doc.bytes.byteLength,
     outputBytes: saved.byteLength,
-    pageCount: src.getPageCount(),
-    summary:
-      mode === 'protect'
-        ? `Secured ${src.getPageCount()}-page PDF with password protection policy.`
-        : `Removed document restrictions and generated an unlocked PDF copy.`,
+    pageCount: out.getPageCount(),
+    summary: `Verified password and decrypted all ${out.getPageCount()} page(s) into an unlocked PDF.`,
   };
 }
 

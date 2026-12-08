@@ -37,7 +37,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <RouteEffects />
-      <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+      <div className="min-h-screen flex flex-col bg-[#F5F5F7] text-[#33333B]">
         <Navbar />
         <div className="flex-1">
           <Routes>

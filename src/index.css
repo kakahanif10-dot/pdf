@@ -5,10 +5,10 @@
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-royal: #1E3A8A;
-  --color-royal-dark: #172554;
-  --color-coral: #EF4444;
-  --color-coral-dark: #DC2626;
+  --color-ink: #33333B;
+  --color-ink-dark: #1F1F24;
+  --color-brand: #E5322D;
+  --color-brand-dark: #C92622;
 }
 
 @layer base {
@@ -28,7 +28,7 @@
 
 /* Smooth focus visibility for keyboard accessibility */
 :focus-visible {
-  outline: 2px solid #1E3A8A;
+  outline: 2px solid #33333B;
   outline-offset: 2px;
 }
 

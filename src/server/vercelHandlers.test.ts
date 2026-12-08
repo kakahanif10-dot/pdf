@@ -61,13 +61,38 @@ test('Vercel contact endpoint validates input and returns ticketId', async () =>
   assert.ok(String(parsed.ticketId).startsWith('GP-'));
 });
 
-test('Shared server conversion helper builds valid PDF bytes', async () => {
-  const result = await executeServerConversion(
+test('Shared server conversion helper builds valid PDF bytes for HTML, Word, Excel, and PowerPoint', async () => {
+  const { buildDocxFromPages, buildXlsxFromPages, buildPptxFromPages } = await import('../lib/officeBuilders');
+  const pages = [{ pageNumber: 1, lines: ['Col A | Col B', 'Val 1 | Val 2'] }];
+
+  const htmlRes = await executeServerConversion(
     'html-to-pdf',
     undefined,
-    '<html><body><h1>GiantPDF Vercel Check</h1><p>Deployment conversion works cleanly.</p></body></html>'
+    '<html><body><h1>GiantPDF Vercel Check</h1><table><tr><th>Item</th><th>Status</th></tr><tr><td>Build</td><td>OK</td></tr></table></body></html>'
   );
-  assert.equal(result.kind, 'pdf');
-  assert.ok(result.pdfBuffer && result.pdfBuffer.byteLength > 200);
-  assert.equal(result.pdfBuffer.subarray(0, 5).toString('ascii'), '%PDF-');
+  assert.equal(htmlRes.kind, 'pdf');
+  assert.ok(htmlRes.pdfBuffer && htmlRes.pdfBuffer.byteLength > 200);
+  assert.equal(htmlRes.pdfBuffer.subarray(0, 5).toString('ascii'), '%PDF-');
+
+  const docxRes = await executeServerConversion('word-to-pdf', {
+    buffer: await buildDocxFromPages(pages, 'Test Doc'),
+    originalname: 'test.docx',
+  });
+  assert.equal(docxRes.kind, 'pdf');
+  assert.equal(docxRes.pdfBuffer?.subarray(0, 5).toString('ascii'), '%PDF-');
+
+  const xlsxRes = await executeServerConversion('excel-to-pdf', {
+    buffer: await buildXlsxFromPages(pages),
+    originalname: 'sheet.xlsx',
+  });
+  assert.equal(xlsxRes.kind, 'pdf');
+  assert.equal(xlsxRes.pdfBuffer?.subarray(0, 5).toString('ascii'), '%PDF-');
+
+  const pptxRes = await executeServerConversion('powerpoint-to-pdf', {
+    buffer: await buildPptxFromPages(pages, 'Deck'),
+    originalname: 'deck.pptx',
+  });
+  assert.equal(pptxRes.kind, 'pdf');
+  assert.equal(pptxRes.pdfBuffer?.subarray(0, 5).toString('ascii'), '%PDF-');
 });
+

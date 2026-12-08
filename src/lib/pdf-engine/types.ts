@@ -6,6 +6,7 @@ export interface UploadedDocFile {
   bytes: Uint8Array;
   pageCount: number;
   thumbnails: string[];
+  encrypted?: boolean;
 }
 
 export interface PageItem {

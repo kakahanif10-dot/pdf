@@ -41,6 +41,23 @@ async function createServer() {
     res.json({ ok: true, service: 'giantpdf', timestamp: new Date().toISOString() });
   });
 
+  // Serve Tesseract worker, WASM core, and traineddata locally so OCR works without external CDN
+  const allowedTessLangs = new Set(['eng', 'spa', 'fra', 'deu', 'por', 'ita']);
+  app.get('/tesseract/worker.min.js', (_req, res) => {
+    res.sendFile(path.resolve(__dirname, 'node_modules/tesseract.js/dist/worker.min.js'));
+  });
+  app.use('/tesseract/core', express.static(path.resolve(__dirname, 'node_modules/tesseract.js-core')));
+  app.get('/tessdata/:filename', (req, res) => {
+    const match = String(req.params.filename || '').match(/^([a-z]{3})\.traineddata\.gz$/);
+    if (!match || !allowedTessLangs.has(match[1])) {
+      res.status(404).end('Language data not found');
+      return;
+    }
+    const lang = match[1];
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.sendFile(path.resolve(__dirname, `node_modules/@tesseract.js-data/${lang}/4.0.0/${lang}.traineddata.gz`));
+  });
+
   app.post('/api/contact', (req, res) => {
     const body = req.body || {};
     const validation = validateContactInput({

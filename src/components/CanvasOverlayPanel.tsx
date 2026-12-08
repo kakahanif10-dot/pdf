@@ -53,7 +53,7 @@ export function CanvasOverlayPanel({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#1E3A8A';
+    ctx.fillStyle = '#1F1F24';
     ctx.font = 'italic 44px Georgia, serif';
     ctx.fillText(typedName.trim() || 'Signature', 18, 76);
     setSignatureDataUrl(canvas.toDataURL('image/png'));
@@ -66,7 +66,7 @@ export function CanvasOverlayPanel({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     drawingRef.current = true;
-    ctx.strokeStyle = '#1E3A8A';
+    ctx.strokeStyle = '#1F1F24';
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -155,16 +155,16 @@ export function CanvasOverlayPanel({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Controls Column */}
-      <div className="lg:col-span-5 space-y-4 bg-[#F8FAFC] border border-slate-200 rounded-xl p-5">
+      <div className="lg:col-span-5 space-y-4 bg-[#FAFAFA] border border-neutral-200 rounded-xl p-5">
         {slug === 'edit-pdf' && (
           <div className="space-y-4">
-            <h3 className="font-display font-semibold text-[#0F172A]">Annotation Tools</h3>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/70 rounded-lg">
+            <h3 className="font-display font-semibold text-[#33333B]">Annotation Tools</h3>
+            <div className="grid grid-cols-2 gap-2 p-1 bg-neutral-200/70 rounded-lg">
               <button
                 type="button"
                 onClick={() => setEditMode('text')}
                 className={`py-2 px-3 rounded-md text-xs font-semibold transition-colors ${
-                  editMode === 'text' ? 'bg-white text-[#1E3A8A] shadow-sm' : 'text-slate-600'
+                  editMode === 'text' ? 'bg-white text-[#1F1F24] shadow-sm' : 'text-neutral-600'
                 }`}
               >
                 Add Text
@@ -173,7 +173,7 @@ export function CanvasOverlayPanel({
                 type="button"
                 onClick={() => setEditMode('highlight')}
                 className={`py-2 px-3 rounded-md text-xs font-semibold transition-colors ${
-                  editMode === 'highlight' ? 'bg-white text-[#1E3A8A] shadow-sm' : 'text-slate-600'
+                  editMode === 'highlight' ? 'bg-white text-[#1F1F24] shadow-sm' : 'text-neutral-600'
                 }`}
               >
                 Highlight Area
@@ -181,7 +181,7 @@ export function CanvasOverlayPanel({
             </div>
             {editMode === 'text' && (
               <div>
-                <label htmlFor="edit-note-input" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="edit-note-input" className="block text-xs font-medium text-neutral-700 mb-1.5">
                   Text to place on click
                 </label>
                 <input
@@ -189,11 +189,11 @@ export function CanvasOverlayPanel({
                   type="text"
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg"
                 />
               </div>
             )}
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-neutral-600">
               Click anywhere on the page preview on the right to place your {editMode === 'text' ? 'text note' : 'highlight bar'}.
             </p>
           </div>
@@ -201,9 +201,9 @@ export function CanvasOverlayPanel({
 
         {slug === 'redact-pdf' && (
           <div className="space-y-4">
-            <h3 className="font-display font-semibold text-[#0F172A]">Redaction Box Settings</h3>
+            <h3 className="font-display font-semibold text-[#33333B]">Redaction Box Settings</h3>
             <div>
-              <label htmlFor="redact-width" className="flex justify-between text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="redact-width" className="flex justify-between text-xs font-medium text-neutral-700 mb-1.5">
                 <span>Box Width</span>
                 <span className="font-mono tabular-nums">{redactWidthPct}%</span>
               </label>
@@ -214,10 +214,10 @@ export function CanvasOverlayPanel({
                 max={60}
                 value={redactWidthPct}
                 onChange={(e) => setRedactWidthPct(Number(e.target.value))}
-                className="w-full accent-[#EF4444]"
+                className="w-full accent-[#E5322D]"
               />
             </div>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-neutral-600">
               Click directly over confidential text or figures in the preview to place permanent black redaction blocks.
             </p>
           </div>
@@ -225,15 +225,15 @@ export function CanvasOverlayPanel({
 
         {slug === 'sign-pdf' && (
           <div className="space-y-4">
-            <h3 className="font-display font-semibold text-[#0F172A]">Create Signature</h3>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-200/70 rounded-lg">
+            <h3 className="font-display font-semibold text-[#33333B]">Create Signature</h3>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-200/70 rounded-lg">
               {(['draw', 'type', 'upload'] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setSigTab(tab)}
                   className={`py-1.5 px-2 rounded-md text-xs font-semibold capitalize transition-colors ${
-                    sigTab === tab ? 'bg-white text-[#1E3A8A] shadow-sm' : 'text-slate-600'
+                    sigTab === tab ? 'bg-white text-[#1F1F24] shadow-sm' : 'text-neutral-600'
                   }`}
                 >
                   {tab}
@@ -243,7 +243,7 @@ export function CanvasOverlayPanel({
 
             {sigTab === 'draw' && (
               <div className="space-y-2">
-                <div className="bg-white border border-slate-300 rounded-lg overflow-hidden">
+                <div className="bg-white border border-neutral-300 rounded-lg overflow-hidden">
                   <canvas
                     ref={sigCanvasRef}
                     width={360}
@@ -256,11 +256,11 @@ export function CanvasOverlayPanel({
                   />
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Draw above, then click page to stamp</span>
+                  <span className="text-neutral-500">Draw above, then click page to stamp</span>
                   <button
                     type="button"
                     onClick={clearSignaturePad}
-                    className="inline-flex items-center gap-1 text-slate-600 hover:text-[#EF4444] font-medium"
+                    className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#E5322D] font-medium"
                   >
                     <Eraser className="w-3.5 h-3.5" />
                     Clear
@@ -271,7 +271,7 @@ export function CanvasOverlayPanel({
 
             {sigTab === 'type' && (
               <div className="space-y-2">
-                <label htmlFor="typed-sig" className="block text-xs font-medium text-slate-700">
+                <label htmlFor="typed-sig" className="block text-xs font-medium text-neutral-700">
                   Type full name
                 </label>
                 <input
@@ -279,10 +279,10 @@ export function CanvasOverlayPanel({
                   type="text"
                   value={typedName}
                   onChange={(e) => setTypedName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg"
                 />
                 {signatureDataUrl && (
-                  <div className="p-2 bg-white border border-slate-200 rounded-lg">
+                  <div className="p-2 bg-white border border-neutral-200 rounded-lg">
                     <img src={signatureDataUrl} alt="Typed signature preview" className="h-12 object-contain" />
                   </div>
                 )}
@@ -291,7 +291,7 @@ export function CanvasOverlayPanel({
 
             {sigTab === 'upload' && (
               <div className="space-y-2">
-                <label htmlFor="upload-sig" className="block text-xs font-medium text-slate-700">
+                <label htmlFor="upload-sig" className="block text-xs font-medium text-neutral-700">
                   Upload PNG/JPG signature image
                 </label>
                 <input
@@ -299,12 +299,12 @@ export function CanvasOverlayPanel({
                   type="file"
                   accept="image/png,image/jpeg"
                   onChange={handleUploadSignature}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-[#1E3A8A]/10 file:text-[#1E3A8A] file:font-semibold"
+                  className="block w-full text-xs text-neutral-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-[#1F1F24]/10 file:text-[#1F1F24] file:font-semibold"
                 />
               </div>
             )}
 
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-neutral-600">
               Click anywhere on the page preview to stamp your signature on Page {activePage}.
             </p>
           </div>
@@ -312,11 +312,11 @@ export function CanvasOverlayPanel({
 
         {slug === 'crop-pdf' && (
           <div className="space-y-4">
-            <h3 className="font-display font-semibold text-[#0F172A]">Trim Margins (Points)</h3>
+            <h3 className="font-display font-semibold text-[#33333B]">Trim Margins (Points)</h3>
             <div className="grid grid-cols-2 gap-3">
               {(['top', 'right', 'bottom', 'left'] as const).map((side) => (
                 <div key={side}>
-                  <label htmlFor={`crop-${side}`} className="block text-xs font-medium text-slate-700 capitalize mb-1">
+                  <label htmlFor={`crop-${side}`} className="block text-xs font-medium text-neutral-700 capitalize mb-1">
                     {side} ({cropMargins[side]} pt)
                   </label>
                   <input
@@ -328,7 +328,7 @@ export function CanvasOverlayPanel({
                     onChange={(e) =>
                       onChangeCropMargins({ ...cropMargins, [side]: Number(e.target.value) })
                     }
-                    className="w-full accent-[#1E3A8A]"
+                    className="w-full accent-[#1F1F24]"
                   />
                 </div>
               ))}
@@ -338,29 +338,29 @@ export function CanvasOverlayPanel({
 
         {/* Placed items list */}
         {slug !== 'crop-pdf' && (
-          <div className="pt-3 border-t border-slate-200 space-y-2">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+          <div className="pt-3 border-t border-neutral-200 space-y-2">
+            <div className="flex items-center justify-between text-xs font-semibold text-neutral-700">
               <span>Placed Elements ({annotations.length})</span>
               {annotations.length > 0 && (
                 <button
                   type="button"
                   onClick={() => onChangeAnnotations([])}
-                  className="text-[#EF4444] hover:underline"
+                  className="text-[#E5322D] hover:underline"
                 >
                   Clear All
                 </button>
               )}
             </div>
             {annotations.length === 0 ? (
-              <p className="text-xs text-slate-500">No items placed yet. Click on the preview canvas.</p>
+              <p className="text-xs text-neutral-500">No items placed yet. Click on the preview canvas.</p>
             ) : (
               <ul className="space-y-1.5 max-h-40 overflow-y-auto">
                 {annotations.map((ann, idx) => (
                   <li
                     key={ann.id}
-                    className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200"
+                    className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-neutral-200"
                   >
-                    <span className="truncate text-slate-700">
+                    <span className="truncate text-neutral-700">
                       #{idx + 1} · P{ann.pageIndex + 1} · {ann.type}
                       {ann.text ? `: "${ann.text}"` : ''}
                     </span>
@@ -368,7 +368,7 @@ export function CanvasOverlayPanel({
                       type="button"
                       aria-label={`Remove element ${idx + 1}`}
                       onClick={() => onChangeAnnotations(annotations.filter((a) => a.id !== ann.id))}
-                      className="text-slate-400 hover:text-[#EF4444] p-1"
+                      className="text-neutral-400 hover:text-[#E5322D] p-1"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -381,9 +381,9 @@ export function CanvasOverlayPanel({
       </div>
 
       {/* Interactive Page Preview */}
-      <div className="lg:col-span-7 bg-slate-100 border border-slate-200 rounded-xl p-4">
+      <div className="lg:col-span-7 bg-neutral-100 border border-neutral-200 rounded-xl p-4">
         <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-medium text-slate-600 font-mono tabular-nums">
+          <span className="text-xs font-medium text-neutral-600 font-mono tabular-nums">
             Page {activePage} of {pageCount}
           </span>
           <div className="flex items-center gap-1">
@@ -392,7 +392,7 @@ export function CanvasOverlayPanel({
               disabled={activePage <= 1}
               onClick={() => setActivePage((p) => Math.max(1, p - 1))}
               aria-label="Previous page"
-              className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-40"
+              className="p-1.5 rounded-lg bg-white border border-neutral-200 disabled:opacity-40"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -401,14 +401,14 @@ export function CanvasOverlayPanel({
               disabled={activePage >= pageCount}
               onClick={() => setActivePage((p) => Math.min(pageCount, p + 1))}
               aria-label="Next page"
-              className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-40"
+              className="p-1.5 rounded-lg bg-white border border-neutral-200 disabled:opacity-40"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        <div className="relative mx-auto max-w-md bg-white shadow-sm border border-slate-300 overflow-hidden">
+        <div className="relative mx-auto max-w-md bg-white shadow-sm border border-neutral-300 overflow-hidden">
           <button
             type="button"
             onClick={handlePreviewClick}
@@ -418,7 +418,7 @@ export function CanvasOverlayPanel({
             {pageDataUrl ? (
               <img src={pageDataUrl} alt={`Page ${activePage} preview`} className="w-full h-auto block select-none" />
             ) : (
-              <div className="aspect-[595/842] bg-slate-50 flex items-center justify-center text-xs text-slate-400">
+              <div className="aspect-[595/842] bg-neutral-50 flex items-center justify-center text-xs text-neutral-400">
                 Rendering page preview...
               </div>
             )}
@@ -427,7 +427,7 @@ export function CanvasOverlayPanel({
             {slug === 'crop-pdf' && (
               <div
                 aria-hidden="true"
-                className="absolute border-2 border-dashed border-[#EF4444] bg-[#1E3A8A]/5 pointer-events-none"
+                className="absolute border-2 border-dashed border-[#E5322D] bg-[#1F1F24]/5 pointer-events-none"
                 style={{
                   top: `${(cropMargins.top / 842) * 100}%`,
                   right: `${(cropMargins.right / 595) * 100}%`,
@@ -454,7 +454,7 @@ export function CanvasOverlayPanel({
                     : ann.type === 'highlight'
                       ? 'bg-amber-300/50'
                       : ann.type === 'text'
-                        ? 'text-[#1E3A8A] font-bold text-xs whitespace-nowrap'
+                        ? 'text-[#1F1F24] font-bold text-xs whitespace-nowrap'
                         : ''
                 }`}
               >
