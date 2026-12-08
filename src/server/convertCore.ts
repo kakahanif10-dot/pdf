@@ -1,5 +1,5 @@
-import { convertRichDocumentToPdf } from '../lib/richPdfRenderer';
-import { sanitizeOutputName } from '../lib/pdfUtils';
+import { convertRichDocumentToPdf } from '../lib/richPdfRenderer.ts';
+import { sanitizeOutputName } from '../lib/pdfUtils.ts';
 
 export const SERVER_CONVERT_OPERATIONS = new Set([
   'word-to-pdf',
