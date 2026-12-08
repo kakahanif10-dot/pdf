@@ -3,13 +3,12 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { buildSsrHeadMarkup } from './src/utils/seo.ts';
 import { PDF_TOOLS } from './src/data/tools.ts';
-import { extractReadableTextFromOfficeBytes } from './src/lib/officeBuilders.ts';
-import { sanitizeOutputName, validateContactInput } from './src/lib/pdfUtils.ts';
+import { executeServerConversion } from './src/server/convertCore.ts';
+import { validateContactInput } from './src/lib/pdfUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -72,86 +71,20 @@ async function createServer() {
       return;
     }
 
-    // Optional external Gotenberg worker forwarding when configured
-    const gotenbergUrl = process.env.GOTENBERG_URL;
-    if (
-      gotenbergUrl &&
-      file &&
-      ['word-to-pdf', 'powerpoint-to-pdf', 'excel-to-pdf', 'html-to-pdf'].includes(operation)
-    ) {
-      try {
-        const form = new FormData();
-        form.append('files', new Blob([file.buffer.slice().buffer]), file.originalname);
-        const endpoint =
-          operation === 'html-to-pdf'
-            ? `${gotenbergUrl}/forms/chromium/convert/html`
-            : `${gotenbergUrl}/forms/libreoffice/convert`;
-        const workerResp = await fetch(endpoint, { method: 'POST', body: form });
-        if (workerResp.ok) {
-          const outBuf = Buffer.from(await workerResp.arrayBuffer());
-          res.setHeader('Content-Type', 'application/pdf');
-          res.setHeader(
-            'Content-Disposition',
-            `attachment; filename="${sanitizeOutputName(file.originalname, 'converted')}"`
-          );
-          res.setHeader('X-GiantPDF-Retention', '0s-memory-purged');
-          res.send(outBuf);
-          return;
-        }
-      } catch {
-        // Fall through to built-in TypeScript document builder
-      }
-    }
-
     try {
-      if (['word-to-pdf', 'powerpoint-to-pdf', 'excel-to-pdf', 'html-to-pdf'].includes(operation)) {
-        const rawBytes = file
-          ? new Uint8Array(file.buffer)
-          : new TextEncoder().encode(String(req.body?.html || ''));
-        const filename = file?.originalname || 'document.html';
-        const lines = await extractReadableTextFromOfficeBytes(rawBytes, filename);
-
-        const pdfDoc = await PDFDocument.create();
-        const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-        const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-        let page = pdfDoc.addPage([595.28, 841.89]);
-        page.drawText(filename.slice(0, 64), {
-          x: 48,
-          y: 785,
-          size: 16,
-          font: bold,
-          color: rgb(0.12, 0.23, 0.54),
-        });
-        let y = 750;
-
-        for (const rawLine of lines) {
-          const safe = rawLine.replace(/[^\x20-\x7E]/g, ' ').trim();
-          if (!safe) continue;
-          const chunks = safe.match(/.{1,82}(\s|$)/g) || [safe];
-          for (const chunk of chunks) {
-            if (y < 56) {
-              page = pdfDoc.addPage([595.28, 841.89]);
-              y = 785;
-            }
-            page.drawText(chunk.trim(), { x: 48, y, size: 10.5, font, color: rgb(0.08, 0.12, 0.2) });
-            y -= 16;
-          }
-        }
-
-        const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
+      const converted = await executeServerConversion(
+        operation,
+        file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
+        req.body?.html ? String(req.body.html) : undefined
+      );
+      if (converted.kind === 'pdf' && converted.pdfBuffer && converted.filename) {
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="${sanitizeOutputName(filename, 'converted')}"`);
+        res.setHeader('Content-Disposition', `attachment; filename="${converted.filename}"`);
         res.setHeader('X-GiantPDF-Retention', '0s-memory-purged');
-        res.send(Buffer.from(pdfBytes));
+        res.send(converted.pdfBuffer);
         return;
       }
-
-      res.json({
-        ok: true,
-        operation,
-        message: 'Operation verified. Client-side WebAssembly engine handles this workflow locally.',
-      });
+      res.json(converted.json);
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Conversion failed cleanly.',

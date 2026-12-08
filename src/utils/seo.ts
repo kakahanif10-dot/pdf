@@ -87,7 +87,7 @@ const STATIC_ROUTE_META: Record<string, Omit<PageMetaConfig, 'canonicalUrl' | 's
   },
   '/cookies': {
     title: 'Cookie Policy | GiantPDF',
-    description: 'Transparent breakdown of essential, preference, and privacy-safe analytics cookies used across GiantPDF.com.',
+    description: 'Transparent breakdown of essential, preference, and privacy-safe analytics cookies used across giantpdf.com.',
   },
   '/contact': {
     title: 'Contact Support & Enterprise Sales | GiantPDF',
