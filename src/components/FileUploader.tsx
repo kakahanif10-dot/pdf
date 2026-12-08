@@ -1,0 +1,142 @@
+import { useRef, useState } from 'react';
+import { Loader2, Sparkles, UploadCloud } from 'lucide-react';
+import { PdfToolDefinition } from '../data/tools';
+import { validateAcceptedFiles } from '../lib/pdfUtils';
+
+export interface FileUploaderProps {
+  tool: PdfToolDefinition;
+  loading?: boolean;
+  compact?: boolean;
+  onFilesSelected: (files: File[]) => void;
+  onLoadSample: () => void;
+  onValidationError?: (message: string) => void;
+}
+
+export function FileUploader({
+  tool,
+  loading = false,
+  compact = false,
+  onFilesSelected,
+  onLoadSample,
+  onValidationError,
+}: FileUploaderProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const isImageInput = tool.slug === 'jpg-to-pdf';
+  const isPdfPrimary = tool.accept.includes('.pdf');
+
+  function handleIncoming(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    const raw = Array.from(list);
+    const { valid, rejectedNames } = validateAcceptedFiles(raw, tool.accept);
+
+    if (rejectedNames.length > 0 && valid.length === 0) {
+      onValidationError?.(
+        `Unsupported file format (${rejectedNames.join(', ')}). Accepted: ${tool.accept.replace(/,[a-z]+\/[a-z0-9.+-]+/gi, '')}`
+      );
+      return;
+    }
+
+    if (rejectedNames.length > 0) {
+      onValidationError?.(`Skipped unsupported file(s): ${rejectedNames.join(', ')}`);
+    }
+
+    const selected = tool.multiple || tool.slug === 'compare-pdf' ? valid : [valid[0]];
+    onFilesSelected(selected);
+  }
+
+  return (
+    <div
+      onDragEnter={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsDragging(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        handleIncoming(e.dataTransfer.files);
+      }}
+      data-testid="file-uploader-dropzone"
+      className={`border-2 border-dashed rounded-xl text-center transition-colors ${
+        compact ? 'p-6 sm:p-8' : 'p-8 sm:p-14'
+      } ${
+        isDragging
+          ? 'border-[#1E3A8A] bg-[#1E3A8A]/5'
+          : 'border-slate-300 bg-[#F8FAFC] hover:border-slate-400'
+      }`}
+    >
+      <input
+        ref={inputRef}
+        type="file"
+        accept={tool.accept}
+        multiple={tool.multiple || tool.slug === 'compare-pdf'}
+        onChange={(e) => {
+          handleIncoming(e.target.files);
+          e.target.value = '';
+        }}
+        className="hidden"
+        aria-label={`Upload files for ${tool.name}`}
+      />
+
+      <div className="mx-auto w-14 h-14 rounded-2xl bg-[#1E3A8A]/10 text-[#1E3A8A] flex items-center justify-center mb-4">
+        {loading ? (
+          <Loader2 className="w-7 h-7 animate-spin" aria-hidden="true" />
+        ) : (
+          <UploadCloud className="w-7 h-7" aria-hidden="true" />
+        )}
+      </div>
+
+      <h2 className="font-display text-lg sm:text-xl font-bold text-[#0F172A]">
+        {isDragging
+          ? 'Release to load files'
+          : `Drop your ${isImageInput ? 'images' : isPdfPrimary ? 'PDF file' : 'document'} here`}
+      </h2>
+
+      <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+        {tool.multiple
+          ? 'Select multiple files or drag and drop in any order. All processing stays inside your browser.'
+          : 'Select a file from your device or test immediately with our built-in sample document.'}
+      </p>
+
+      <div className="mt-3 text-xs text-slate-500 font-mono">
+        {isImageInput ? 'JPG · PNG · WEBP' : isPdfPrimary ? 'PDF · Max 100 MB client-side' : 'Document · Browser & API ready'}
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          disabled={loading}
+          className="inline-flex items-center gap-2 px-6 py-3 bg-[#EF4444] hover:bg-[#DC2626] disabled:opacity-60 text-white font-semibold text-sm rounded-lg transition-colors whitespace-nowrap shrink-0"
+        >
+          {loading ? (
+            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <UploadCloud className="w-4 h-4" aria-hidden="true" />
+          )}
+          {loading ? 'Reading File...' : `Select File${tool.multiple ? 's' : ''}`}
+        </button>
+
+        <button
+          type="button"
+          onClick={onLoadSample}
+          disabled={loading}
+          className="inline-flex items-center gap-2 px-4 py-3 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold text-sm rounded-lg transition-colors whitespace-nowrap shrink-0"
+        >
+          <Sparkles className="w-4 h-4 text-[#1E3A8A]" aria-hidden="true" />
+          Try with Sample File
+        </button>
+      </div>
+    </div>
+  );
+}

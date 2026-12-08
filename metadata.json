@@ -1,0 +1,6 @@
+{
+  "name": "GiantPDF",
+  "description": "All-in-one, high-speed, privacy-first online PDF platform to merge, split, compress, convert, edit, OCR, and sign PDF documents directly in your browser.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
