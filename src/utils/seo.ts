@@ -111,6 +111,7 @@ function buildOrganizationSchema() {
     '@type': 'Organization',
     name: 'GiantPDF',
     url: BASE_ORIGIN,
+    logo: `${BASE_ORIGIN}/assets/giantpdf-logo.png`,
     email: 'support@giantpdf.com',
     address: {
       '@type': 'PostalAddress',
