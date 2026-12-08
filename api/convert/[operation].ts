@@ -8,7 +8,27 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 });
 
-app.use(express.json({ limit: '4mb' }));
+const jsonParser = express.json({ limit: '4mb' });
+app.use((req, res, next) => {
+  if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+    next();
+    return;
+  }
+  if (typeof req.body === 'string' && req.body.trim().startsWith('{')) {
+    try {
+      req.body = JSON.parse(req.body);
+      next();
+      return;
+    } catch {
+      // Fall through to jsonParser
+    }
+  }
+  if (req.readableEnded) {
+    next();
+    return;
+  }
+  jsonParser(req, res, next);
+});
 
 app.post('*', upload.single('file'), async (req, res) => {
   const queryOp = Array.isArray(req.query?.operation) ? req.query.operation[0] : req.query?.operation;

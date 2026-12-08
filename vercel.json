@@ -5,12 +5,12 @@
   "outputDirectory": "dist",
   "functions": {
     "api/**/*.ts": {
-      "maxDuration": 30
+      "maxDuration": 10
     }
   },
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|src/assets/|sitemap\\.xml|robots\\.txt|favicon\\.svg).*)",
+      "source": "/((?!api/|assets/|src/assets/|tesseract/|tessdata/|sitemap\\.xml|robots\\.txt|favicon\\.svg).*)",
       "destination": "/index.html"
     }
   ],
@@ -24,6 +24,19 @@
     {
       "source": "/src/assets/(.*)",
       "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
+      "source": "/tesseract/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
+      "source": "/tessdata/(.*)",
+      "headers": [
+        { "key": "Content-Type", "value": "application/octet-stream" },
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
       ]
     },
