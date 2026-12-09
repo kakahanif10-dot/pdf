@@ -207,27 +207,63 @@ export async function buildDocxFromLayout(
           `<w:p><w:pPr>${jc}${ind}<w:spacing w:after="100" w:line="276" w:lineRule="auto"/></w:pPr>${bulletPrefix}${runsXml}</w:p>`
         );
       } else if (block.kind === 'table') {
-        const totalTableTwips = Math.max(3600, pgW - 1440);
-        const colWidthsTwips = block.colWidthsRatio.map((r) => Math.max(600, Math.round(r * totalTableTwips)));
+        const totalTableTwips = Math.max(3600, pgW - 1120);
+        const colWidthsTwips = block.colWidthsRatio.map((r) => Math.max(480, Math.round(r * totalTableTwips)));
         const gridCols = colWidthsTwips.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
 
-        const renderRow = (cells: Array<{ text: string; isBold?: boolean; align?: string }>, isHeader: boolean) => {
+        const renderRow = (
+          cells: Array<{
+            text: string;
+            isBold?: boolean;
+            align?: string;
+            bgColorHex?: string;
+            textColorHex?: string;
+            images?: Array<{ bytes: Uint8Array; mime: 'png' | 'jpg'; width: number; height: number }>;
+          }>,
+          isHeader: boolean
+        ) => {
           const cellsXml = colWidthsTwips
             .map((w, ci) => {
               const cell = cells[ci] || { text: '' };
               const jc = cell.align === 'right' ? '<w:jc w:val="right"/>' : cell.align === 'center' ? '<w:jc w:val="center"/>' : '';
-              const shd = isHeader ? '<w:shd w:val="clear" w:color="auto" w:fill="1F2937"/>' : '';
-              const color = isHeader ? '<w:color w:val="FFFFFF"/>' : '<w:color w:val="1F2937"/>';
+              const fillHex = cell.bgColorHex || (isHeader ? '1F2937' : '');
+              const shd = fillHex && fillHex !== 'FFFFFF' ? `<w:shd w:val="clear" w:color="auto" w:fill="${fillHex}"/>` : '';
+              const textHex = cell.textColorHex || (isHeader && (!cell.bgColorHex || fillHex === '1F2937') ? 'FFFFFF' : '1F2937');
+              const color = `<w:color w:val="${textHex}"/>`;
               const boldTag = isHeader || cell.isBold ? '<w:b/>' : '';
-              return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${shd}<w:tcMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar></w:tcPr>` +
-                `<w:p><w:pPr>${jc}<w:spacing w:after="0"/></w:pPr><w:r><w:rPr>${boldTag}${color}<w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${escapeXml(cell.text)}</w:t></w:r></w:p></w:tc>`;
+
+              const inlineImgsXml = (cell.images || [])
+                .map((im) => {
+                  const ext = im.mime === 'jpg' ? 'jpg' : 'png';
+                  if (ext === 'jpg') hasJpgImages = true;
+                  else hasPngImages = true;
+                  const rId = `rIdImg${mediaIndex}`;
+                  const fileName = `cell_img_${mediaIndex}.${ext}`;
+                  mediaIndex++;
+                  zip.file(`word/media/${fileName}`, im.bytes);
+                  mediaRels.push({ id: rId, target: `media/${fileName}` });
+                  const maxColPt = Math.max(36, w / 20 - 10);
+                  const drawWPt = Math.min(maxColPt, Math.max(20, im.width));
+                  const drawHPt = drawWPt * (Math.max(20, im.height) / Math.max(1, im.width));
+                  const cx = ptToEmu(drawWPt);
+                  const cy = ptToEmu(drawHPt);
+                  return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${mediaIndex}" name="Cell Image ${mediaIndex}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${mediaIndex}" name="${fileName}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+                })
+                .join('');
+
+              const textParagraphXml =
+                cell.text || !inlineImgsXml
+                  ? `<w:p><w:pPr>${jc}<w:spacing w:after="0"/></w:pPr><w:r><w:rPr>${boldTag}${color}<w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${escapeXml(cell.text)}</w:t></w:r></w:p>`
+                  : '';
+
+              return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${shd}<w:tcMar><w:top w:w="65" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tcMar></w:tcPr>${textParagraphXml}${inlineImgsXml}</w:tc>`;
             })
             .join('');
-          return `<w:tr>${isHeader ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cellsXml}</w:tr>`;
+          return `<w:tr><w:trPr><w:cantSplit/>${isHeader ? '<w:tblHeader/>' : ''}</w:trPr>${cellsXml}</w:tr>`;
         };
 
         const headerRowXml = renderRow(
-          block.headers.map((h) => ({ text: h, isBold: true })),
+          block.headerCells || block.headers.map((h) => ({ text: h, isBold: true })),
           true
         );
         const dataRowsXml = block.rows.map((r) => renderRow(r, false)).join('');
@@ -236,19 +272,19 @@ export async function buildDocxFromLayout(
       <w:tblPr>
         <w:tblW w:w="${totalTableTwips}" w:type="dxa"/>
         <w:tblBorders>
-          <w:top w:val="single" w:sz="6" w:space="0" w:color="D1D5DB"/>
-          <w:left w:val="single" w:sz="6" w:space="0" w:color="D1D5DB"/>
-          <w:bottom w:val="single" w:sz="6" w:space="0" w:color="D1D5DB"/>
-          <w:right w:val="single" w:sz="6" w:space="0" w:color="D1D5DB"/>
-          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="E5E7EB"/>
-          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="E5E7EB"/>
+          <w:top w:val="single" w:sz="4" w:space="0" w:color="BFC8D2"/>
+          <w:left w:val="single" w:sz="4" w:space="0" w:color="BFC8D2"/>
+          <w:bottom w:val="single" w:sz="4" w:space="0" w:color="BFC8D2"/>
+          <w:right w:val="single" w:sz="4" w:space="0" w:color="BFC8D2"/>
+          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="BFC8D2"/>
+          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="BFC8D2"/>
         </w:tblBorders>
       </w:tblPr>
       <w:tblGrid>${gridCols}</w:tblGrid>
       ${headerRowXml}
       ${dataRowsXml}
     </w:tbl>
-    <w:p><w:pPr><w:spacing w:after="120"/></w:pPr></w:p>`);
+    <w:p><w:pPr><w:spacing w:after="60"/></w:pPr></w:p>`);
       } else if (block.kind === 'image') {
         const ext = block.mime === 'jpg' ? 'jpg' : 'png';
         if (ext === 'jpg') hasJpgImages = true;

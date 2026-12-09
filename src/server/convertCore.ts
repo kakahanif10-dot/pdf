@@ -194,13 +194,16 @@ export async function executeServerConversion(
       const pyRes = await convertPdfWithPythonWorker(operation, rawBytes, filename);
       if (pyRes) {
         onProgress?.('Finalizing File', 92);
+        const parsedPdf = await PDFDocument.load(rawBytes, { ignoreEncryption: true }).catch(() => null);
+        const pageCount = parsedPdf?.getPageCount();
         return {
           kind: 'binary',
           binaryBuffer: Buffer.from(pyRes.bytes),
           mimeType,
           filename: sanitizeOutputName(filename, suffix, ext),
+          pageCount,
           engineUsed: pyRes.engineLabel,
-          summary: `Converted ${filename} via ${pyRes.engineLabel}.`,
+          summary: `Converted ${filename}${pageCount ? ` (${pageCount} pages)` : ''} via ${pyRes.engineLabel}.`,
         };
       }
     } catch {

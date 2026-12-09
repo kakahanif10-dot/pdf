@@ -131,7 +131,7 @@ async function waitForJobCompletion(
           es.close();
           resolve(null);
         }
-      }, 90_000);
+      }, 150_000);
 
       es.onmessage = (evt) => {
         try {

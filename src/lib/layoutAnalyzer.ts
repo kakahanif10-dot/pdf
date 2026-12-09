@@ -26,6 +26,9 @@ export interface TableCellBlock {
   isBold: boolean;
   isNumeric: boolean;
   align: 'left' | 'center' | 'right';
+  bgColorHex?: string;
+  textColorHex?: string;
+  images?: Array<Extract<LayoutBlock, { kind: 'image' }>>;
 }
 
 export type LayoutBlock =
@@ -54,6 +57,7 @@ export type LayoutBlock =
   | {
       kind: 'table';
       headers: string[];
+      headerCells?: TableCellBlock[];
       rows: TableCellBlock[][];
       colWidthsRatio: number[];
       top: number;
@@ -204,7 +208,7 @@ async function resolvePdfImageObject(
             resolve(data ?? null);
           }
         });
-        if (maybeSync !== undefined && !settled) {
+        if (maybeSync !== undefined && maybeSync !== null && !settled) {
           settled = true;
           clearTimeout(timer);
           resolve(maybeSync);
@@ -271,16 +275,19 @@ async function pdfImageObjToPngBytes(imgObj: unknown): Promise<Uint8Array | null
 function clusterXColumns(rows: LayoutLine[]): number[] | null {
   if (rows.length < 2) return null;
 
-  // Collect cell segments per row (split where horizontal gap > 1.35 * fontSize)
+  // Collect cell segments per row (split where horizontal gap > max(10, 1.6 * fontSize))
   const rowSegments: Array<Array<{ left: number; right: number; text: string }>> = [];
 
   for (const row of rows) {
+    if (/^[•\-\*◦▪‣∙]\s+/.test(row.text)) {
+      return null;
+    }
     const segments: Array<{ left: number; right: number; text: string }> = [];
     let cur: { left: number; right: number; text: string } | null = null;
 
     for (const run of row.runs) {
       if (!run.text.trim()) continue;
-      const gapThreshold = Math.max(8, run.fontSize * 1.35);
+      const gapThreshold = Math.max(10, run.fontSize * 1.6);
       if (!cur) {
         cur = { left: run.x, right: run.x + run.width, text: run.text };
       } else if (run.x - cur.right > gapThreshold || run.text.includes('|')) {
@@ -314,18 +321,18 @@ function clusterXColumns(rows: LayoutLine[]): number[] | null {
   }
 
   const multiSegCount = rowSegments.filter((s) => s.length >= 2).length;
-  if (multiSegCount < 2 || multiSegCount / rows.length < 0.6) {
+  if (multiSegCount < 2 || multiSegCount / rows.length < 0.75) {
     return null;
   }
 
-  // Cluster segment start X positions within 16pt tolerance
+  // Cluster segment start X positions within 14pt tolerance
   const allLefts = rowSegments
     .flatMap((segs) => segs.map((s) => s.left))
     .sort((a, b) => a - b);
 
   const anchors: number[] = [];
   for (const x of allLefts) {
-    const existing = anchors.find((a) => Math.abs(a - x) <= 18);
+    const existing = anchors.find((a) => Math.abs(a - x) <= 14);
     if (existing === undefined) {
       anchors.push(x);
     }
@@ -477,39 +484,118 @@ export async function analyzePdfDocumentLayout(
     let hasRasterImages = false;
     const extractedImages: Array<Extract<LayoutBlock, { kind: 'image' }>> = [];
 
+    interface ClipBox {
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+    }
+    interface VectorLineSeg {
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+    }
+    interface FilledRect {
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      hex: string;
+    }
+
+    const hSegs: VectorLineSeg[] = [];
+    const vSegs: VectorLineSeg[] = [];
+    const filledRects: FilledRect[] = [];
+
+    const toHexByte = (v: number) =>
+      Math.max(0, Math.min(255, Math.round(v <= 1 ? v * 255 : v)))
+        .toString(16)
+        .padStart(2, '0')
+        .toUpperCase();
+
+    const intersectClip = (a: ClipBox, b: ClipBox): ClipBox => ({
+      x0: Math.max(a.x0, b.x0),
+      y0: Math.max(a.y0, b.y0),
+      x1: Math.min(a.x1, b.x1),
+      y1: Math.min(a.y1, b.y1),
+    });
+
     if (typeof page.getOperatorList === 'function') {
       try {
         const opList = await page.getOperatorList();
         const fnSet = new Set(opList.fnArray);
-        if (fnSet.has(85) || fnSet.has(86) || fnSet.has(82)) {
+        if (fnSet.has(85) || fnSet.has(86) || fnSet.has(83)) {
           hasRasterImages = true;
         }
         if (fnSet.has(19) || fnSet.has(20) || fnSet.has(22) || fnSet.has(23) || fnSet.has(91)) {
           hasVectorGraphics = true;
         }
 
-        // Walk operator list CTM stack to capture exact position & dimensions of embedded images
         const vpMatrix: Matrix6 =
           Array.isArray(viewport.transform) && viewport.transform.length === 6
             ? (viewport.transform as Matrix6)
             : [1, 0, 0, -1, 0, viewport.height];
 
         let ctm: Matrix6 = [1, 0, 0, 1, 0, 0];
-        const stack: Matrix6[] = [];
+        let activeClip: ClipBox = { x0: 0, y0: 0, x1: viewport.width, y1: viewport.height };
+        let fillHex = 'FFFFFF';
+        let pendingRects: ClipBox[] = [];
+        let pendingSegs: Array<[number, number, number, number]> = [];
+        let pendingClip = false;
+        const stack: Array<{ ctm: Matrix6; clip: ClipBox; fillHex: string }> = [];
         const seenImageBoxes = new Set<string>();
+
+        const isArrayLike = (v: unknown): v is ArrayLike<number> =>
+          Boolean(v && typeof v === 'object' && 'length' in v);
+
+        const transformUserBox = (ux0: number, uy0: number, ux1: number, uy1: number, mat: Matrix6): ClipBox => {
+          const pts: [number, number][] = [
+            applyMatrixToPoint(mat, ux0, uy0),
+            applyMatrixToPoint(mat, ux1, uy0),
+            applyMatrixToPoint(mat, ux0, uy1),
+            applyMatrixToPoint(mat, ux1, uy1),
+          ];
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          return {
+            x0: Math.min(...xs),
+            y0: Math.min(...ys),
+            x1: Math.max(...xs),
+            y1: Math.max(...ys),
+          };
+        };
+
+        const flushSegments = (segs: Array<[number, number, number, number]>) => {
+          for (const [sx0, sy0, sx1, sy1] of segs) {
+            const cx0 = Math.max(activeClip.x0, Math.min(activeClip.x1, Math.min(sx0, sx1)));
+            const cx1 = Math.max(activeClip.x0, Math.min(activeClip.x1, Math.max(sx0, sx1)));
+            const cy0 = Math.max(activeClip.y0, Math.min(activeClip.y1, Math.min(sy0, sy1)));
+            const cy1 = Math.max(activeClip.y0, Math.min(activeClip.y1, Math.max(sy0, sy1)));
+            if (Math.abs(sy0 - sy1) <= 1.5 && cx1 - cx0 >= 18) {
+              hSegs.push({ x0: cx0, y0: (sy0 + sy1) / 2, x1: cx1, y1: (sy0 + sy1) / 2 });
+            } else if (Math.abs(sx0 - sx1) <= 1.5 && cy1 - cy0 >= 12) {
+              vSegs.push({ x0: (sx0 + sx1) / 2, y0: cy0, x1: (sx0 + sx1) / 2, y1: cy1 });
+            }
+          }
+        };
 
         for (let i = 0; i < opList.fnArray.length; i++) {
           const fn = opList.fnArray[i];
-          const args = Array.isArray(opList.argsArray[i]) ? (opList.argsArray[i] as unknown[]) : [];
+          const rawArgs = opList.argsArray[i];
+          const args = isArrayLike(rawArgs) ? (rawArgs as unknown as unknown[]) : [];
 
           if (fn === 10) {
-            // OPS.save
-            stack.push([...ctm]);
+            stack.push({ ctm: [...ctm], clip: { ...activeClip }, fillHex });
           } else if (fn === 11) {
-            // OPS.restore
-            ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+            const popped = stack.pop();
+            ctm = popped ? popped.ctm : [1, 0, 0, 1, 0, 0];
+            activeClip = popped ? popped.clip : { x0: 0, y0: 0, x1: viewport.width, y1: viewport.height };
+            fillHex = popped ? popped.fillHex : 'FFFFFF';
+            pendingRects = [];
+            pendingSegs = [];
+            pendingClip = false;
           } else if (fn === 12 && args.length >= 6) {
-            // OPS.transform
             const t: Matrix6 = [
               Number(args[0]) || 0,
               Number(args[1]) || 0,
@@ -519,42 +605,237 @@ export async function analyzePdfDocumentLayout(
               Number(args[5]) || 0,
             ];
             ctm = multiplyMatrix(ctm, t);
+          } else if (fn === 59 && args.length >= 1) {
+            // OPS.setFillRGBColor: pdfjs-dist v5 emits "#rrggbb", older versions emit [r, g, b]
+            if (typeof args[0] === 'string' && /^#[0-9a-f]{6}$/i.test(args[0])) {
+              fillHex = args[0].slice(1).toUpperCase();
+            } else if (args.length >= 3) {
+              fillHex = `${toHexByte(Number(args[0]) || 0)}${toHexByte(Number(args[1]) || 0)}${toHexByte(Number(args[2]) || 0)}`;
+            }
+          } else if (fn === 19 && args.length >= 4) {
+            const ux = Number(args[0]) || 0;
+            const uy = Number(args[1]) || 0;
+            const uw = Number(args[2]) || 0;
+            const uh = Number(args[3]) || 0;
+            const fullMat = multiplyMatrix(vpMatrix, ctm);
+            const box = transformUserBox(ux, uy, ux + uw, uy + uh, fullMat);
+            pendingRects.push(box);
+            pendingSegs.push([box.x0, box.y0, box.x1, box.y0]);
+            pendingSegs.push([box.x1, box.y0, box.x1, box.y1]);
+            pendingSegs.push([box.x1, box.y1, box.x0, box.y1]);
+            pendingSegs.push([box.x0, box.y1, box.x0, box.y0]);
+          } else if (fn === 29 || fn === 30) {
+            // OPS.clip / OPS.eoClip
+            if (pendingRects.length > 0) {
+              let comb = pendingRects[0];
+              for (let rIdx = 1; rIdx < pendingRects.length; rIdx++) {
+                comb = {
+                  x0: Math.min(comb.x0, pendingRects[rIdx].x0),
+                  y0: Math.min(comb.y0, pendingRects[rIdx].y0),
+                  x1: Math.max(comb.x1, pendingRects[rIdx].x1),
+                  y1: Math.max(comb.y1, pendingRects[rIdx].y1),
+                };
+              }
+              activeClip = intersectClip(activeClip, comb);
+              pendingRects = [];
+              pendingSegs = [];
+            } else {
+              // pdfjs-dist v5 emits clip/eoClip immediately BEFORE OPS.constructPath([28, ...])
+              pendingClip = true;
+            }
+          } else if (fn === 91) {
+            const fullMat = multiplyMatrix(vpMatrix, ctm);
+            if (typeof args[0] === 'number' && Array.isArray(args[1])) {
+              // pdfjs-dist v5 OPS.constructPath: [paintOp, [Float32Array], minMax]
+              const paintOp = args[0];
+              const localSegs: Array<[number, number, number, number]> = [];
+              const localRects: ClipBox[] = [];
+
+              for (const pathArr of args[1] as Array<ArrayLike<number>>) {
+                if (!isArrayLike(pathArr)) continue;
+                let k = 0;
+                let curX = 0;
+                let curY = 0;
+                let loopPts: [number, number][] = [];
+
+                const closeLoopRect = () => {
+                  if (loopPts.length >= 4) {
+                    const xs = loopPts.map((p) => p[0]);
+                    const ys = loopPts.map((p) => p[1]);
+                    localRects.push({
+                      x0: Math.min(...xs),
+                      y0: Math.min(...ys),
+                      x1: Math.max(...xs),
+                      y1: Math.max(...ys),
+                    });
+                  }
+                  loopPts = [];
+                };
+
+                while (k < pathArr.length) {
+                  const sub = pathArr[k++];
+                  if (sub === 0 && k + 1 < pathArr.length) {
+                    closeLoopRect();
+                    curX = Number(pathArr[k++]) || 0;
+                    curY = Number(pathArr[k++]) || 0;
+                    loopPts.push(applyMatrixToPoint(fullMat, curX, curY));
+                  } else if (sub === 1 && k + 1 < pathArr.length) {
+                    const nx = Number(pathArr[k++]) || 0;
+                    const ny = Number(pathArr[k++]) || 0;
+                    const p0 = applyMatrixToPoint(fullMat, curX, curY);
+                    const p1 = applyMatrixToPoint(fullMat, nx, ny);
+                    localSegs.push([p0[0], p0[1], p1[0], p1[1]]);
+                    loopPts.push(p1);
+                    curX = nx;
+                    curY = ny;
+                  } else if (sub === 2 && k + 5 < pathArr.length) {
+                    const nx = Number(pathArr[k + 4]) || 0;
+                    const ny = Number(pathArr[k + 5]) || 0;
+                    k += 6;
+                    curX = nx;
+                    curY = ny;
+                    loopPts.push(applyMatrixToPoint(fullMat, curX, curY));
+                  } else if (sub === 3 && k + 3 < pathArr.length) {
+                    const nx = Number(pathArr[k + 2]) || 0;
+                    const ny = Number(pathArr[k + 3]) || 0;
+                    k += 4;
+                    curX = nx;
+                    curY = ny;
+                    loopPts.push(applyMatrixToPoint(fullMat, curX, curY));
+                  } else if (sub === 4) {
+                    closeLoopRect();
+                  }
+                }
+                closeLoopRect();
+              }
+
+              if (pendingClip) {
+                if (isArrayLike(args[2]) && (args[2] as ArrayLike<number>).length >= 4) {
+                  const mm = args[2] as ArrayLike<number>;
+                  const clipBox = transformUserBox(mm[0], mm[1], mm[2], mm[3], fullMat);
+                  activeClip = intersectClip(activeClip, clipBox);
+                } else if (localRects.length > 0) {
+                  const comb = localRects.reduce((acc, r) => ({
+                    x0: Math.min(acc.x0, r.x0),
+                    y0: Math.min(acc.y0, r.y0),
+                    x1: Math.max(acc.x1, r.x1),
+                    y1: Math.max(acc.y1, r.y1),
+                  }));
+                  activeClip = intersectClip(activeClip, comb);
+                }
+                pendingClip = false;
+              } else {
+                const isStroke = paintOp === 20 || paintOp === 21 || paintOp === 24 || paintOp === 25 || paintOp === 26 || paintOp === 27;
+                const isFill = paintOp === 22 || paintOp === 23 || paintOp === 24 || paintOp === 25 || paintOp === 26 || paintOp === 27;
+                if (isFill && fillHex !== 'FFFFFF') {
+                  for (const lr of localRects) {
+                    const clipped = intersectClip(lr, activeClip);
+                    if (clipped.x1 - clipped.x0 >= 12 && clipped.y1 - clipped.y0 >= 8) {
+                      filledRects.push({ ...clipped, hex: fillHex });
+                    }
+                  }
+                }
+                if (isStroke) {
+                  flushSegments(localSegs);
+                }
+              }
+            } else if (Array.isArray(args[0]) && isArrayLike(args[1])) {
+              // Legacy OPS.constructPath: [subOpArray, coordsArray]
+              const ops = args[0] as number[];
+              const coords = args[1] as ArrayLike<number>;
+              let ci = 0;
+              let curX = 0;
+              let curY = 0;
+              for (const subOp of ops) {
+                if (subOp === 13 && ci + 1 < coords.length) {
+                  curX = coords[ci++];
+                  curY = coords[ci++];
+                } else if (subOp === 14 && ci + 1 < coords.length) {
+                  const nx = coords[ci++];
+                  const ny = coords[ci++];
+                  const [px0, py0] = applyMatrixToPoint(fullMat, curX, curY);
+                  const [px1, py1] = applyMatrixToPoint(fullMat, nx, ny);
+                  pendingSegs.push([px0, py0, px1, py1]);
+                  curX = nx;
+                  curY = ny;
+                } else if (subOp === 19 && ci + 3 < coords.length) {
+                  const ux = coords[ci++];
+                  const uy = coords[ci++];
+                  const uw = coords[ci++];
+                  const uh = coords[ci++];
+                  const box = transformUserBox(ux, uy, ux + uw, uy + uh, fullMat);
+                  pendingRects.push(box);
+                  pendingSegs.push([box.x0, box.y0, box.x1, box.y0]);
+                  pendingSegs.push([box.x1, box.y0, box.x1, box.y1]);
+                  pendingSegs.push([box.x1, box.y1, box.x0, box.y1]);
+                  pendingSegs.push([box.x0, box.y1, box.x0, box.y0]);
+                }
+              }
+            }
+          } else if (fn === 20 || fn === 21 || fn === 22 || fn === 23 || fn === 24 || fn === 25 || fn === 26 || fn === 27) {
+            const isStroke = fn === 20 || fn === 21 || fn === 24 || fn === 25 || fn === 26 || fn === 27;
+            const isFill = fn === 22 || fn === 23 || fn === 24 || fn === 25 || fn === 26 || fn === 27;
+            if (isFill && fillHex !== 'FFFFFF') {
+              for (const pr of pendingRects) {
+                const clipped = intersectClip(pr, activeClip);
+                if (clipped.x1 - clipped.x0 >= 12 && clipped.y1 - clipped.y0 >= 8) {
+                  filledRects.push({ ...clipped, hex: fillHex });
+                }
+              }
+            }
+            if (isStroke) {
+              flushSegments(pendingSegs);
+            }
+            pendingRects = [];
+            pendingSegs = [];
           } else if (fn === 74) {
-            // OPS.paintFormXObjectBegin
-            stack.push([...ctm]);
-            if (Array.isArray(args[0]) && args[0].length >= 6) {
-              const fm = args[0] as number[];
+            stack.push({ ctm: [...ctm], clip: { ...activeClip }, fillHex });
+            if (isArrayLike(args[0]) && (args[0] as ArrayLike<number>).length >= 6) {
+              const fm = args[0] as ArrayLike<number>;
               ctm = multiplyMatrix(ctm, [fm[0], fm[1], fm[2], fm[3], fm[4], fm[5]]);
             }
+            if (isArrayLike(args[1]) && (args[1] as ArrayLike<number>).length >= 4) {
+              const bbox = args[1] as ArrayLike<number>;
+              const formBox = transformUserBox(bbox[0], bbox[1], bbox[2], bbox[3], multiplyMatrix(vpMatrix, ctm));
+              activeClip = intersectClip(activeClip, formBox);
+            }
           } else if (fn === 75) {
-            // OPS.paintFormXObjectEnd
-            ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+            const popped = stack.pop();
+            ctm = popped ? popped.ctm : [1, 0, 0, 1, 0, 0];
+            activeClip = popped ? popped.clip : { x0: 0, y0: 0, x1: viewport.width, y1: viewport.height };
+            fillHex = popped ? popped.fillHex : 'FFFFFF';
+            pendingClip = false;
           } else if ((fn === 85 || fn === 86) && extractedImages.length < 24) {
             const fullMatrix = multiplyMatrix(vpMatrix, ctm);
-            const corners: [number, number][] = [
-              applyMatrixToPoint(fullMatrix, 0, 0),
-              applyMatrixToPoint(fullMatrix, 1, 0),
-              applyMatrixToPoint(fullMatrix, 0, 1),
-              applyMatrixToPoint(fullMatrix, 1, 1),
-            ];
-            const xs = corners.map((c) => c[0]);
-            const ys = corners.map((c) => c[1]);
-            const minX = Math.max(0, Math.min(...xs));
-            const maxX = Math.min(viewport.width, Math.max(...xs));
-            const minY = Math.max(0, Math.min(...ys));
-            const maxY = Math.min(viewport.height, Math.max(...ys));
-            const boxW = maxX - minX;
-            const boxH = maxY - minY;
-
-            // Skip tiny 1px spacer glyphs or degenerate transforms
+            const rawBox = transformUserBox(0, 0, 1, 1, fullMatrix);
+            const centerX = (rawBox.x0 + rawBox.x1) / 2;
+            const centerY = (rawBox.y0 + rawBox.y1) / 2;
+            if (
+              activeClip.x1 <= activeClip.x0 ||
+              activeClip.y1 <= activeClip.y0 ||
+              centerX < activeClip.x0 ||
+              centerX > activeClip.x1 ||
+              centerY < activeClip.y0 ||
+              centerY > activeClip.y1
+            ) {
+              continue;
+            }
+            const clipped = intersectClip(rawBox, activeClip);
+            const boxW = clipped.x1 - clipped.x0;
+            const boxH = clipped.y1 - clipped.y0;
             if (boxW < 14 || boxH < 14) continue;
 
-            const boxKey = `${Math.round(minX)}:${Math.round(minY)}:${Math.round(boxW)}:${Math.round(boxH)}`;
+            const boxKey = `${Math.round(clipped.x0)}:${Math.round(clipped.y0)}:${Math.round(boxW)}:${Math.round(boxH)}`;
             if (seenImageBoxes.has(boxKey)) continue;
 
             let imgObj: unknown | null = null;
             if (fn === 85 && typeof args[0] === 'string') {
-              imgObj = await resolvePdfImageObject(page.objs, args[0]);
+              const imgKey = args[0];
+              const primaryStore = imgKey.startsWith('g_') ? page.commonObjs : page.objs;
+              const secondaryStore = imgKey.startsWith('g_') ? page.objs : page.commonObjs;
+              imgObj =
+                (await resolvePdfImageObject(primaryStore, imgKey)) ??
+                (await resolvePdfImageObject(secondaryStore, imgKey));
             } else if (fn === 86 && args[0] && typeof args[0] === 'object') {
               imgObj = args[0];
             }
@@ -566,8 +847,8 @@ export async function analyzePdfDocumentLayout(
                 kind: 'image',
                 bytes: pngBytes,
                 mime: 'png',
-                left: Math.round(minX * 10) / 10,
-                top: Math.round(minY * 10) / 10,
+                left: Math.round(clipped.x0 * 10) / 10,
+                top: Math.round(clipped.y0 * 10) / 10,
                 width: Math.round(boxW * 10) / 10,
                 height: Math.round(boxH * 10) / 10,
               });
@@ -579,7 +860,7 @@ export async function analyzePdfDocumentLayout(
       }
     }
 
-    const runs: PositionedTextRun[] = [];
+    const rawRuns: PositionedTextRun[] = [];
     for (const raw of textContent.items) {
       const item = raw as PdfTextItemLike;
       if (typeof item.str !== 'string' || !item.str) continue;
@@ -588,11 +869,12 @@ export async function analyzePdfDocumentLayout(
       const x = tr[4] ?? 48;
       const baselineY = tr[5] ?? 0;
       const top = Math.max(0, viewport.height - baselineY - fontSize * 0.8);
+      if (x < -4 || x > viewport.width + 4 || top < -4 || top > viewport.height + 4) continue;
       const width = typeof item.width === 'number' && item.width > 0 ? item.width : item.str.length * fontSize * 0.52;
       const height = typeof item.height === 'number' && item.height > 0 ? item.height : fontSize * 1.15;
       const flags = inferFontFlags(item.fontName || '', textContent.styles, page.commonObjs);
 
-      runs.push({
+      rawRuns.push({
         text: item.str,
         x,
         top,
@@ -605,12 +887,8 @@ export async function analyzePdfDocumentLayout(
       });
     }
 
-    // Compute median body font size
-    const sizeSamples = runs.filter((r) => r.text.trim().length > 0).map((r) => r.fontSize).sort((a, b) => a - b);
-    const medianFontSize = sizeSamples.length > 0 ? sizeSamples[Math.floor(sizeSamples.length / 2)] : 11;
-
-    // Sort top-to-bottom, then left-to-right
-    runs.sort((a, b) => {
+    // Sort top-to-bottom, then left-to-right, and deduplicate faux-bold overlapping text runs
+    rawRuns.sort((a, b) => {
       const dy = a.top - b.top;
       if (Math.abs(dy) > Math.max(3, Math.min(a.fontSize, b.fontSize) * 0.45)) {
         return dy;
@@ -618,9 +896,197 @@ export async function analyzePdfDocumentLayout(
       return a.x - b.x;
     });
 
-    // Cluster into horizontal visual lines
+    const runs: PositionedTextRun[] = [];
+    for (const r of rawRuns) {
+      const trimmed = r.text.trim();
+      const dup = runs.slice(-16).find(
+        (prev) =>
+          Math.abs(prev.top - r.top) <= 2.8 &&
+          Math.abs(prev.x - r.x) <= 2.8 &&
+          Math.abs(prev.fontSize - r.fontSize) <= 1.8 &&
+          prev.text.trim() === trimmed
+      );
+      if (dup) {
+        dup.isBold = true;
+      } else {
+        runs.push(r);
+      }
+    }
+
+    // Compute median body font size
+    const sizeSamples = runs.filter((r) => r.text.trim().length > 0).map((r) => r.fontSize).sort((a, b) => a - b);
+    const medianFontSize = sizeSamples.length > 0 ? sizeSamples[Math.floor(sizeSamples.length / 2)] : 11;
+
+    // Detect bordered grid tables cleanly from visible stroked horizontal & vertical border segments
+    interface BorderedGridTable {
+      xs: number[];
+      ys: number[];
+      top: number;
+      bottom: number;
+      left: number;
+      right: number;
+    }
+    const borderedGrids: BorderedGridTable[] = [];
+    if (hSegs.length >= 3 && vSegs.length >= 3) {
+      const clusterCoords = (vals: number[], tol = 4): number[] => {
+        if (vals.length === 0) return [];
+        const sorted = [...vals].sort((a, b) => a - b);
+        const groups: number[][] = [[sorted[0]]];
+        for (let k = 1; k < sorted.length; k++) {
+          if (sorted[k] - groups[groups.length - 1][groups[groups.length - 1].length - 1] <= tol) {
+            groups[groups.length - 1].push(sorted[k]);
+          } else {
+            groups.push([sorted[k]]);
+          }
+        }
+        return groups.map((g) => g.reduce((a, b) => a + b, 0) / g.length);
+      };
+
+      // Group touching horizontal segments by Y-span continuity with vertical segments
+      const sortedV = [...vSegs].sort((a, b) => a.y0 - b.y0);
+      const yBands: Array<{ y0: number; y1: number; x0: number; x1: number }> = [];
+      for (const vs of sortedV) {
+        const band = yBands.find((b) => vs.y0 <= b.y1 + 6 && vs.y1 >= b.y0 - 6);
+        if (band) {
+          band.y0 = Math.min(band.y0, vs.y0);
+          band.y1 = Math.max(band.y1, vs.y1);
+          band.x0 = Math.min(band.x0, vs.x0);
+          band.x1 = Math.max(band.x1, vs.x1);
+        } else {
+          yBands.push({ y0: vs.y0, y1: vs.y1, x0: vs.x0, x1: vs.x1 });
+        }
+      }
+
+      for (const band of yBands) {
+        const bandH = hSegs.filter((h) => h.y0 >= band.y0 - 4 && h.y0 <= band.y1 + 4 && h.x1 - h.x0 > 80);
+        const bandV = vSegs.filter((v) => v.y1 >= band.y0 - 4 && v.y0 <= band.y1 + 4);
+        const ys = clusterCoords(bandH.map((h) => h.y0), 4);
+        const xs = clusterCoords(bandV.map((v) => v.x0), 4);
+        if (xs.length >= 3 && ys.length >= 3) {
+          borderedGrids.push({
+            xs,
+            ys,
+            top: ys[0],
+            bottom: ys[ys.length - 1],
+            left: xs[0],
+            right: xs[xs.length - 1],
+          });
+        }
+      }
+    }
+
+    // Separate runs & images inside bordered tables vs non-table flow content
+    const consumedRunIdx = new Set<number>();
+    const consumedImgIdx = new Set<number>();
+    const blocks: LayoutBlock[] = [];
+
+    for (const grid of borderedGrids) {
+      const nRows = grid.ys.length - 1;
+      const nCols = grid.xs.length - 1;
+      const cellRows: TableCellBlock[][] = [];
+
+      for (let r = 0; r < nRows; r++) {
+        const ry0 = grid.ys[r];
+        const ry1 = grid.ys[r + 1];
+        const rowCells: TableCellBlock[] = [];
+
+        for (let c = 0; c < nCols; c++) {
+          const cx0 = grid.xs[c];
+          const cx1 = grid.xs[c + 1];
+          const cMidX = (cx0 + cx1) / 2;
+          const cMidY = (ry0 + ry1) / 2;
+
+          // Match text runs inside this cell
+          const cellRuns: PositionedTextRun[] = [];
+          runs.forEach((run, idxR) => {
+            const rxMid = run.x + Math.min(run.width, 16) * 0.5;
+            const ryMid = run.top + run.height * 0.5;
+            if (rxMid >= cx0 - 3 && rxMid <= cx1 + 3 && ryMid >= ry0 - 3 && ryMid <= ry1 + 3) {
+              cellRuns.push(run);
+              consumedRunIdx.add(idxR);
+            }
+          });
+
+          // Match visible images inside this cell
+          const cellImgs: Array<Extract<LayoutBlock, { kind: 'image' }>> = [];
+          extractedImages.forEach((im, idxI) => {
+            const icx = im.left + im.width * 0.5;
+            const icy = im.top + im.height * 0.5;
+            if (icx >= cx0 - 2 && icx <= cx1 + 2 && icy >= ry0 - 2 && icy <= ry1 + 2) {
+              cellImgs.push(im);
+              consumedImgIdx.add(idxI);
+            }
+          });
+
+          // Group cell runs into clean wrapped lines
+          cellRuns.sort((a, b) => (Math.abs(a.top - b.top) <= 4 ? a.x - b.x : a.top - b.top));
+          const cLines: LayoutLine[] = [];
+          for (const cr of cellRuns) {
+            const target = cLines.find((l) => Math.abs(l.top - cr.top) <= Math.max(3.5, cr.fontSize * 0.45));
+            if (target) {
+              target.runs.push(cr);
+            } else {
+              cLines.push({ top: cr.top, left: cr.x, right: cr.x + cr.width, fontSize: cr.fontSize, runs: [cr], text: '' });
+            }
+          }
+          const cellText = cLines
+            .map((cl) => {
+              cl.runs.sort((a, b) => a.x - b.x);
+              return cl.runs.map((z) => z.text.trim()).filter(Boolean).join(' ');
+            })
+            .filter(Boolean)
+            .join(' ');
+
+          // Sample filled rect background color containing cell center
+          const matchingFill = [...filledRects]
+            .reverse()
+            .find((fr) => cMidX >= fr.x0 && cMidX <= fr.x1 && cMidY >= fr.y0 && cMidY <= fr.y1);
+          const bgHex = matchingFill?.hex;
+          const isDarkBg = (() => {
+            if (!bgHex || bgHex.length !== 6) return false;
+            const rr = parseInt(bgHex.slice(0, 2), 16);
+            const gg = parseInt(bgHex.slice(2, 4), 16);
+            const bb = parseInt(bgHex.slice(4, 6), 16);
+            return 0.2126 * rr + 0.7152 * gg + 0.0722 * bb < 100;
+          })();
+
+          const isNum = NUMERIC_PATTERN.test(cellText.trim());
+          rowCells.push({
+            text: cellText.trim(),
+            isBold: cellRuns.some((cr) => cr.isBold) || r === 0,
+            isNumeric: isNum,
+            align: isNum ? 'right' : 'left',
+            bgColorHex: bgHex,
+            textColorHex: isDarkBg ? 'FFFFFF' : undefined,
+            images: cellImgs.length > 0 ? cellImgs : undefined,
+          });
+        }
+        cellRows.push(rowCells);
+      }
+
+      if (cellRows.length >= 2) {
+        const colWidths = Array.from({ length: nCols }, (_, ci) => Math.max(24, grid.xs[ci + 1] - grid.xs[ci]));
+        const sumW = colWidths.reduce((a, b) => a + b, 0) || 1;
+        blocks.push({
+          kind: 'table',
+          headers: cellRows[0].map((c, ci) => c.text || `Column ${ci + 1}`),
+          headerCells: cellRows[0],
+          rows: cellRows.slice(1),
+          colWidthsRatio: colWidths.map((w) => w / sumW),
+          top: grid.top,
+          left: grid.left,
+          width: Math.max(120, grid.right - grid.left),
+          hasBorderLines: true,
+        });
+      }
+    }
+
+    const flowRuns = runs.filter((_, idxR) => !consumedRunIdx.has(idxR));
+    const flowImages = extractedImages.filter((_, idxI) => !consumedImgIdx.has(idxI));
+
+    // Cluster flow runs into horizontal visual lines
     const rawLines: LayoutLine[] = [];
-    for (const run of runs) {
+    for (const run of flowRuns) {
       if (!run.text.trim() && rawLines.length === 0) continue;
       const tol = Math.max(3.5, run.fontSize * 0.45);
       const targetLine = rawLines.find((l) => Math.abs(l.top - run.top) <= tol);
@@ -650,7 +1116,7 @@ export async function analyzePdfDocumentLayout(
         const clean = r.text;
         if (prevRight !== null) {
           const gap = r.x - prevRight;
-          if (gap > Math.max(10, r.fontSize * 1.4)) {
+          if (gap > Math.max(12, r.fontSize * 1.6)) {
             built += '  ';
           } else if (gap > Math.max(1.2, r.fontSize * 0.14) && !built.endsWith(' ') && !clean.startsWith(' ')) {
             built += ' ';
@@ -665,15 +1131,13 @@ export async function analyzePdfDocumentLayout(
     const nonEmptyLines = rawLines.filter((l) => l.text.length > 0);
     nonEmptyLines.sort((a, b) => a.top - b.top);
 
-    // Reconstruct blocks (detecting tables, headings, list items, and reflowed paragraphs)
-    const blocks: LayoutBlock[] = [];
+    // Reconstruct non-table blocks (detecting borderless tables, headings, reflowed list items, and paragraphs)
     let idx = 0;
-
     while (idx < nonEmptyLines.length) {
-      // Look ahead for a contiguous tabular region
       let tableEnd = idx;
       while (tableEnd < nonEmptyLines.length) {
         const line = nonEmptyLines[tableEnd];
+        if (parseBulletPrefix(line.text).bullet) break;
         const hasMultiSeg = (() => {
           if (line.text.includes('|')) return true;
           const nonSpaceRuns = line.runs.filter((r) => r.text.trim().length > 0);
@@ -681,17 +1145,14 @@ export async function analyzePdfDocumentLayout(
           for (let r = 1; r < nonSpaceRuns.length; r++) {
             const prev = nonSpaceRuns[r - 1];
             const cur = nonSpaceRuns[r];
-            if (cur.x - (prev.x + prev.width) > Math.max(8, cur.fontSize * 1.35)) {
+            if (cur.x - (prev.x + prev.width) > Math.max(10, cur.fontSize * 1.6)) {
               gaps++;
             }
           }
           return gaps >= 1;
         })();
 
-        const gapFromPrev =
-          tableEnd > idx
-            ? line.top - nonEmptyLines[tableEnd - 1].top
-            : 0;
+        const gapFromPrev = tableEnd > idx ? line.top - nonEmptyLines[tableEnd - 1].top : 0;
         if (hasMultiSeg && gapFromPrev <= Math.max(36, medianFontSize * 3.2)) {
           tableEnd++;
         } else {
@@ -719,6 +1180,7 @@ export async function analyzePdfDocumentLayout(
           blocks.push({
             kind: 'table',
             headers,
+            headerCells: mappedRows[0],
             rows: bodyRows,
             colWidthsRatio: colWidthsRaw.map((w) => w / sumW),
             top: candidateRows[0].top,
@@ -760,19 +1222,31 @@ export async function analyzePdfDocumentLayout(
 
       const { bullet, body } = parseBulletPrefix(line.text);
       if (bullet) {
+        const bulletLines: LayoutLine[] = [{ ...line, text: body }];
+        let bj = idx + 1;
+        while (bj < nonEmptyLines.length) {
+          const prevB = nonEmptyLines[bj - 1];
+          const nextB = nonEmptyLines[bj];
+          if (parseBulletPrefix(nextB.text).bullet) break;
+          if (nextB.top - prevB.top > Math.max(20, prevB.fontSize * 1.75)) break;
+          if (nextB.left < line.left - 8) break;
+          bulletLines.push(nextB);
+          bj++;
+        }
+        const mergedText = bulletLines.map((bl) => bl.text).join(' ');
         blocks.push({
           kind: 'paragraph',
-          runs: [{ text: body, isBold: allBold, isItalic: false, fontSize: line.fontSize }],
-          text: body,
+          runs: [{ text: mergedText, isBold: false, isItalic: false, fontSize: line.fontSize }],
+          text: mergedText,
           fontSize: line.fontSize,
           top: line.top,
           left: line.left,
-          width: Math.max(40, line.right - line.left),
+          width: Math.max(40, Math.max(...bulletLines.map((b) => b.right)) - line.left),
           align: 'left',
           bullet,
-          indentPt: Math.max(12, Math.round(line.left - 48)),
+          indentPt: Math.max(12, Math.round(line.left - 28)),
         });
-        idx++;
+        idx = bj;
         continue;
       }
 
@@ -852,10 +1326,10 @@ export async function analyzePdfDocumentLayout(
       idx = j;
     }
 
-    if (extractedImages.length > 0) {
-      blocks.push(...extractedImages);
-      blocks.sort((a, b) => a.top - b.top);
+    if (flowImages.length > 0) {
+      blocks.push(...flowImages);
     }
+    blocks.sort((a, b) => a.top - b.top);
 
     pages.push({
       pageNumber: pNum,

@@ -127,8 +127,8 @@ export async function convertPdfWithPythonWorker(
   if (!caps.python3) return null;
 
   const canRun =
-    (operation === 'pdf-to-word' && caps.pythonPdf2Docx) ||
-    (operation === 'pdf-to-excel' && caps.pythonPdfPlumber) ||
+    (operation === 'pdf-to-word' && (caps.pythonFitZ || caps.pythonPdf2Docx)) ||
+    (operation === 'pdf-to-excel' && (caps.pythonPdfPlumber || caps.pythonFitZ)) ||
     (operation === 'pdf-to-powerpoint' && caps.pythonFitZ);
 
   if (!canRun) return null;
@@ -147,16 +147,16 @@ export async function convertPdfWithPythonWorker(
     await fs.writeFile(inPath, bytes);
 
     await execFileAsync('python3', [workerScript, operation, inPath, outPath], {
-      timeout: 90_000,
-      maxBuffer: 10 * 1024 * 1024,
+      timeout: 150_000,
+      maxBuffer: 15 * 1024 * 1024,
     });
 
     const outBuf = await fs.readFile(outPath);
     if (outBuf.byteLength === 0) return null;
 
     const labelMap = {
-      'pdf-to-word': 'Python pdf2docx + OpenCV Layout Engine',
-      'pdf-to-excel': 'Python pdfplumber Table Reconstruction Engine',
+      'pdf-to-word': 'Python PyMuPDF + OpenCV Hybrid Layout Engine',
+      'pdf-to-excel': 'Python OpenCV + pdfplumber Table Engine',
       'pdf-to-powerpoint': 'Python PyMuPDF (fitz) Slide Vector Engine',
     };
     return {
