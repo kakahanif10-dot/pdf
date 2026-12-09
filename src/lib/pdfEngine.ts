@@ -8,11 +8,18 @@ import {
   bentoConvertToPdfA,
   bentoCropPdf,
   bentoRedactDocumentData,
+  bentoVisualPixelDiff,
+  convertOfficeToPdfWithBentoLibreOffice,
+  convertToPdfAWithBentoGs,
   createBentoTesseractWorker,
   decryptPdfWithBentoQpdf,
   drawBentoOcrWordLayer,
   encryptPdfWithBentoQpdf,
+  isSharedArrayBufferAvailable,
+  pdfToDocxWithBentoPyMuPDF,
+  pdfToExcelWithBentoPyMuPDF,
   repairPdfWithBentoQpdf,
+  repairWithBentoGsWasm,
 } from './bentopdf';
 import { sanitizeOutputName } from './pdfUtils';
 import {
@@ -30,7 +37,6 @@ import {
   ProgressCallback,
   UploadedDocFile,
 } from './pdf-engine';
-import { submitServerConversionJob } from './pdf-engine/asyncJobClient';
 
 export * from './pdf-engine';
 
@@ -57,14 +63,14 @@ export async function generateSamplePdf(
     });
     const lines = isB
       ? [
-          '1. Scope: Client-side and server-side document workflows.',
+          '1. Scope: Client-side WebAssembly document workflows.',
           '2. Retention: All temporary files purge automatically within 60 minutes.',
           '3. Encryption: AES-256 bit transport and storage protection enabled.',
           '4. SLA Guarantee: 99.95% uptime for Pro Enterprise workspaces.',
           '5. Support: Priority 24/7 engineering escalation included.',
         ]
       : [
-          '1. Scope: Client-side and server-side document workflows.',
+          '1. Scope: Client-side WebAssembly document workflows.',
           '2. Retention: Temporary files purge automatically within 120 minutes.',
           '3. Encryption: Standard TLS 1.3 transport protection enabled.',
           '4. SLA Guarantee: 99.95% uptime for Pro Enterprise workspaces.',
@@ -138,45 +144,33 @@ export async function generateSampleImageFile(): Promise<File> {
 }
 
 /**
- * Repair PDF: powered by BentoPDF's QPDF WASM structural repair engine.
+ * Repair PDF: 100% client-side BentoPDF QPDF WASM -> Ghostscript WASM -> pdf-lib repair pipeline.
  */
 export async function repairPdf(doc: UploadedDocFile, onProgress?: ProgressCallback): Promise<ProcessResult> {
-  const serverJob = await submitServerConversionJob(
-    {
-      operation: 'repair-pdf',
-      file: { bytes: doc.bytes, name: doc.file.name, mimeType: 'application/pdf' },
-    },
-    onProgress
-  );
-  if (serverJob) {
-    return {
-      blob: bytesToBlob(serverJob.bytes, 'application/pdf'),
-      filename: serverJob.filename || sanitizeOutputName(doc.file.name, 'repaired'),
-      mimeType: 'application/pdf',
-      inputBytes: doc.bytes.byteLength,
-      outputBytes: serverJob.bytes.byteLength,
-      pageCount: serverJob.pageCount || doc.pageCount,
-      engineUsed: serverJob.engineUsed,
-      summary: serverJob.summary || `Rebuilt structure across ${serverJob.pageCount || doc.pageCount} page(s).`,
-    };
-  }
-
-  onProgress?.(35, 'Analyzing Layout');
+  onProgress?.(28, 'Analyzing Layout');
   let repairedBytes: Uint8Array;
   let engineUsed = 'BentoPDF QPDF WASM Structural Repair Engine';
+
   try {
     repairedBytes = await repairPdfWithBentoQpdf(doc.bytes);
   } catch {
-    const loaded = await PDFDocument.load(doc.bytes, { ignoreEncryption: true, updateMetadata: false });
-    const rebuilt = await PDFDocument.create();
-    const indices = Array.from({ length: loaded.getPageCount() }, (_, i) => i);
-    const pages = await rebuilt.copyPages(loaded, indices);
-    pages.forEach((p) => rebuilt.addPage(p));
-    rebuilt.setProducer('BentoPDF Structural Repair Engine');
-    repairedBytes = await rebuilt.save({ useObjectStreams: true });
-    engineUsed = 'BentoPDF pdf-lib Structural Repair Fallback';
+    onProgress?.(55, 'Reconstructing Elements');
+    try {
+      repairedBytes = await repairWithBentoGsWasm(doc.bytes);
+      engineUsed = 'BentoPDF Ghostscript WASM Structural Repair Engine';
+    } catch {
+      const loaded = await PDFDocument.load(doc.bytes, { ignoreEncryption: true, updateMetadata: false });
+      const rebuilt = await PDFDocument.create();
+      const indices = Array.from({ length: loaded.getPageCount() }, (_, i) => i);
+      const pages = await rebuilt.copyPages(loaded, indices);
+      pages.forEach((p) => rebuilt.addPage(p));
+      rebuilt.setProducer('BentoPDF Structural Repair Engine');
+      repairedBytes = await rebuilt.save({ useObjectStreams: true });
+      engineUsed = 'BentoPDF pdf-lib Structural Repair Engine';
+    }
   }
-  onProgress?.(85, 'Finalizing File');
+
+  onProgress?.(88, 'Finalizing File');
   const parsed = await PDFDocument.load(repairedBytes, { ignoreEncryption: true });
   onProgress?.(100, 'Ready');
   return {
@@ -192,7 +186,7 @@ export async function repairPdf(doc: UploadedDocFile, onProgress?: ProgressCallb
 }
 
 /**
- * OCR PDF: powered by BentoPDF's Tesseract WASM + hOCR word-aligned bounding-box transform.
+ * OCR PDF: 100% client-side BentoPDF Tesseract WASM + hOCR word-aligned bounding-box transform.
  */
 export async function ocrPdf(
   doc: UploadedDocFile,
@@ -297,6 +291,10 @@ export async function ocrPdf(
   };
 }
 
+/**
+ * Word/PowerPoint/Excel/HTML to PDF: 100% client-side using BentoPDF LibreOffice WASM
+ * (when SharedArrayBuffer/COOP-COEP is enabled) with rich layout engine fallback.
+ */
 export async function officeOrHtmlToPdf(
   toolSlug: string,
   file: File | null,
@@ -310,32 +308,29 @@ export async function officeOrHtmlToPdf(
     throw new Error('Provide an Office document or paste HTML content to convert.');
   }
 
-  const serverJob = await submitServerConversionJob(
-    {
-      operation: toolSlug,
-      file: file || undefined,
-      html: file ? undefined : htmlCode,
-    },
-    onProgress
-  );
+  onProgress?.(25, 'Analyzing Layout');
+  const isOfficeSlug =
+    toolSlug === 'word-to-pdf' || toolSlug === 'powerpoint-to-pdf' || toolSlug === 'excel-to-pdf';
 
-  if (serverJob) {
-    return {
-      blob: bytesToBlob(serverJob.bytes, 'application/pdf'),
-      filename: serverJob.filename || sanitizeOutputName(title, 'converted'),
-      mimeType: 'application/pdf',
-      inputBytes,
-      outputBytes: serverJob.bytes.byteLength,
-      pageCount: serverJob.pageCount || 1,
-      engineUsed: serverJob.engineUsed,
-      summary: serverJob.summary || `Converted ${title} into a formatted PDF document via BentoPDF Engine.`,
-    };
+  let saved: Uint8Array | null = null;
+  let engineUsed = 'BentoPDF Rich Document Layout Engine';
+
+  if (isOfficeSlug && file && isSharedArrayBufferAvailable()) {
+    try {
+      onProgress?.(52, 'Reconstructing Elements');
+      saved = await convertOfficeToPdfWithBentoLibreOffice(file);
+      engineUsed = 'BentoPDF LibreOffice WASM Engine';
+    } catch {
+      saved = null;
+    }
   }
 
-  onProgress?.(35, 'Analyzing Layout');
-  const raw = file ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(htmlCode || '');
-  onProgress?.(70, 'Reconstructing Elements');
-  const saved = await convertRichDocumentToPdf(toolSlug, raw, title);
+  if (!saved) {
+    const raw = file ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(htmlCode || '');
+    onProgress?.(68, 'Reconstructing Elements');
+    saved = await convertRichDocumentToPdf(toolSlug, raw, title);
+  }
+
   onProgress?.(92, 'Finalizing File');
   const parsedOut = await PDFDocument.load(saved, { ignoreEncryption: true });
   onProgress?.(100, 'Ready');
@@ -346,8 +341,8 @@ export async function officeOrHtmlToPdf(
     inputBytes,
     outputBytes: saved.byteLength,
     pageCount: parsedOut.getPageCount(),
-    engineUsed: 'BentoPDF Rich Document Layout Engine',
-    summary: `Converted ${title} into a formatted ${parsedOut.getPageCount()}-page PDF document.`,
+    engineUsed,
+    summary: `Converted ${title} into a formatted ${parsedOut.getPageCount()}-page PDF document via ${engineUsed}.`,
   };
 }
 
@@ -399,45 +394,40 @@ export async function pdfToJpgZip(
   };
 }
 
+/**
+ * PDF to Word / Excel / PowerPoint / PDF/A: 100% client-side BentoPDF WASM engines
+ * (Ghostscript WASM / PyMuPDF WASM / QPDF WASM + Spatial OOXML Builders).
+ */
 export async function pdfToOfficeOrPdfA(
   doc: UploadedDocFile,
   target: 'word' | 'excel' | 'powerpoint' | 'pdfa',
   onProgress?: ProgressCallback
 ): Promise<ProcessResult> {
-  const operation =
-    target === 'word'
-      ? 'pdf-to-word'
-      : target === 'excel'
-        ? 'pdf-to-excel'
-        : target === 'powerpoint'
-          ? 'pdf-to-powerpoint'
-          : 'pdf-to-pdfa';
+  onProgress?.(24, 'Analyzing Layout');
 
-  const serverJob = await submitServerConversionJob(
-    {
-      operation,
-      file: { bytes: doc.bytes, name: doc.file.name, mimeType: 'application/pdf' },
-    },
-    onProgress
-  );
-
-  if (serverJob) {
-    return {
-      blob: bytesToBlob(serverJob.bytes, serverJob.mimeType),
-      filename: serverJob.filename,
-      mimeType: serverJob.mimeType,
-      inputBytes: doc.bytes.byteLength,
-      outputBytes: serverJob.bytes.byteLength,
-      pageCount: serverJob.pageCount || doc.pageCount,
-      extractedText: serverJob.extractedText,
-      engineUsed: serverJob.engineUsed,
-      summary: serverJob.summary || `Converted ${doc.file.name} via ${serverJob.engineUsed || 'BentoPDF Server Engine'}.`,
-    };
-  }
-
-  onProgress?.(30, 'Analyzing Layout');
   if (target === 'pdfa') {
-    onProgress?.(70, 'Reconstructing Elements');
+    onProgress?.(55, 'Reconstructing Elements');
+    if (typeof window !== 'undefined') {
+      try {
+        const gsPdfaBytes = await convertToPdfAWithBentoGs(doc.bytes, '2');
+        const parsed = await PDFDocument.load(gsPdfaBytes, { ignoreEncryption: true });
+        onProgress?.(100, 'Ready');
+        return {
+          blob: bytesToBlob(gsPdfaBytes, 'application/pdf'),
+          filename: sanitizeOutputName(doc.file.name, 'pdfa-2b'),
+          mimeType: 'application/pdf',
+          inputBytes: doc.bytes.byteLength,
+          outputBytes: gsPdfaBytes.byteLength,
+          pageCount: parsed.getPageCount(),
+          engineUsed: 'BentoPDF Ghostscript WASM PDF/A-2b Engine',
+          summary: `Converted to ISO 19005-2 PDF/A-2b with sRGB ICC OutputIntent via Ghostscript WASM (${parsed.getPageCount()} pages).`,
+        };
+      } catch {
+        // Fall back seamlessly to local QPDF + ICC + XMP + Hyper-Compress PDF/A engine
+      }
+    }
+
+    onProgress?.(78, 'Reconstructing Elements');
     const pdfa = await bentoConvertToPdfA(doc.bytes, doc.file.name);
     onProgress?.(100, 'Ready');
     return {
@@ -450,6 +440,58 @@ export async function pdfToOfficeOrPdfA(
       engineUsed: pdfa.engineLabel,
       summary: `Converted to ISO 19005-2 PDF/A-2b with sRGB ICC OutputIntent (${pdfa.pageCount} pages).`,
     };
+  }
+
+  if (target === 'word' && typeof window !== 'undefined' && typeof File !== 'undefined') {
+    try {
+      onProgress?.(52, 'Reconstructing Elements');
+      const pdfFile = new File([bytesToBlob(doc.bytes, 'application/pdf')], doc.file.name, {
+        type: 'application/pdf',
+      });
+      const docxBytes = await pdfToDocxWithBentoPyMuPDF(pdfFile);
+      const textPages = await extractPdfTextByPage(doc.bytes).catch(() => []);
+      const extractedText = textPages.map((p) => p.lines.join('\n')).join('\n\n');
+      onProgress?.(100, 'Ready');
+      return {
+        blob: bytesToBlob(docxBytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+        filename: sanitizeOutputName(doc.file.name, 'editable', 'docx'),
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        inputBytes: doc.bytes.byteLength,
+        outputBytes: docxBytes.byteLength,
+        pageCount: doc.pageCount,
+        extractedText,
+        engineUsed: 'BentoPDF PyMuPDF WASM Word Engine',
+        summary: `Converted ${doc.pageCount} page(s) into editable Word (.docx) via BentoPDF PyMuPDF WASM.`,
+      };
+    } catch {
+      // Fall back cleanly to Spatial OOXML builder
+    }
+  }
+
+  if (target === 'excel' && typeof window !== 'undefined' && typeof File !== 'undefined') {
+    try {
+      onProgress?.(52, 'Reconstructing Elements');
+      const pdfFile = new File([bytesToBlob(doc.bytes, 'application/pdf')], doc.file.name, {
+        type: 'application/pdf',
+      });
+      const excelRes = await pdfToExcelWithBentoPyMuPDF(pdfFile);
+      const textPages = await extractPdfTextByPage(doc.bytes).catch(() => []);
+      const extractedText = textPages.map((p) => p.lines.join('\n')).join('\n\n');
+      onProgress?.(100, 'Ready');
+      return {
+        blob: bytesToBlob(excelRes.bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+        filename: sanitizeOutputName(doc.file.name, 'tables', 'xlsx'),
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        inputBytes: doc.bytes.byteLength,
+        outputBytes: excelRes.bytes.byteLength,
+        pageCount: excelRes.pageCount,
+        extractedText,
+        engineUsed: 'BentoPDF PyMuPDF WASM Table-to-Excel Engine',
+        summary: `Extracted ${excelRes.tableCount} structured table(s) across ${excelRes.pageCount} page(s) into Excel (.xlsx).`,
+      };
+    } catch {
+      // Fall back cleanly to Spatial Table-to-Excel builder
+    }
   }
 
   const analyzedPages = await extractPdfLayoutByPage(doc.bytes, {
@@ -698,7 +740,7 @@ export async function applyAnnotationsOrSignatureOrRedaction(
 }
 
 /**
- * Protect / Unlock PDF: powered by BentoPDF's @neslinesli93/qpdf-wasm AES-256 engine.
+ * Protect / Unlock PDF: 100% client-side BentoPDF @neslinesli93/qpdf-wasm AES-256 engine.
  */
 export async function protectOrUnlockPdf(
   doc: UploadedDocFile,
@@ -708,27 +750,6 @@ export async function protectOrUnlockPdf(
 ): Promise<ProcessResult> {
   if (!password.trim()) {
     throw new Error(mode === 'protect' ? 'Enter an encryption password.' : 'Enter the PDF password to unlock.');
-  }
-
-  const serverJob = await submitServerConversionJob(
-    {
-      operation: mode === 'protect' ? 'protect-pdf' : 'unlock-pdf',
-      file: { bytes: doc.bytes, name: doc.file.name, mimeType: 'application/pdf' },
-      options: { password },
-    },
-    onProgress
-  );
-  if (serverJob) {
-    return {
-      blob: bytesToBlob(serverJob.bytes, 'application/pdf'),
-      filename: serverJob.filename,
-      mimeType: 'application/pdf',
-      inputBytes: doc.bytes.byteLength,
-      outputBytes: serverJob.bytes.byteLength,
-      pageCount: serverJob.pageCount || doc.pageCount,
-      engineUsed: serverJob.engineUsed,
-      summary: serverJob.summary || `Completed ${mode} operation via BentoPDF QPDF AES-256 Engine.`,
-    };
   }
 
   onProgress?.(35, 'Reconstructing Elements');
@@ -763,19 +784,80 @@ export async function protectOrUnlockPdf(
 }
 
 /**
- * Compare PDF: powered by BentoPDF's Needleman-Wunsch page pairing + diff engine.
+ * Compare PDF: 100% client-side BentoPDF Needleman-Wunsch page pairing + word diff + pixelmatch visual comparison.
  */
 export async function compareTwoPdfs(
   leftDoc: UploadedDocFile,
   rightDoc: UploadedDocFile,
   onProgress?: ProgressCallback
 ): Promise<ProcessResult> {
-  onProgress?.(30, 'Analyzing Layout');
+  onProgress?.(25, 'Analyzing Layout');
   const leftPages = await extractPdfTextByPage(leftDoc.bytes);
   const rightPages = await extractPdfTextByPage(rightDoc.bytes);
-  onProgress?.(75, 'Reconstructing Elements');
+  onProgress?.(55, 'Reconstructing Elements');
 
   const { pairs, entries, changedWordCount } = bentoCompareDocumentLines(leftPages, rightPages);
+
+  let visualSummary = '';
+  if (typeof document !== 'undefined') {
+    try {
+      const [leftPdf, rightPdf] = await Promise.all([
+        pdfjsLib.getDocument({ data: leftDoc.bytes.slice() }).promise,
+        pdfjsLib.getDocument({ data: rightDoc.bytes.slice() }).promise,
+      ]);
+
+      let totalPixels = 0;
+      let totalMismatched = 0;
+      const matchedPairs = pairs.filter((p) => p.leftPageNumber && p.rightPageNumber).slice(0, 10);
+
+      for (const pair of matchedPairs) {
+        const lPage = await leftPdf.getPage(pair.leftPageNumber!);
+        const rPage = await rightPdf.getPage(pair.rightPageNumber!);
+        const vpL = lPage.getViewport({ scale: 1 });
+        const vpR = rPage.getViewport({ scale: 1 });
+        const width = Math.max(1, Math.round(Math.min(vpL.width, vpR.width)));
+        const height = Math.max(1, Math.round(Math.min(vpL.height, vpR.height)));
+
+        const c1 = document.createElement('canvas');
+        const c2 = document.createElement('canvas');
+        c1.width = width;
+        c1.height = height;
+        c2.width = width;
+        c2.height = height;
+        const ctx1 = c1.getContext('2d')!;
+        const ctx2 = c2.getContext('2d')!;
+        ctx1.fillStyle = '#FFFFFF';
+        ctx1.fillRect(0, 0, width, height);
+        ctx2.fillStyle = '#FFFFFF';
+        ctx2.fillRect(0, 0, width, height);
+
+        await Promise.all([
+          lPage.render({ canvasContext: ctx1, viewport: vpL, canvas: c1 }).promise,
+          rPage.render({ canvasContext: ctx2, viewport: vpR, canvas: c2 }).promise,
+        ]);
+
+        const diffRes = bentoVisualPixelDiff(
+          ctx1.getImageData(0, 0, width, height).data,
+          ctx2.getImageData(0, 0, width, height).data,
+          width,
+          height
+        );
+        totalPixels += diffRes.totalPixels;
+        totalMismatched += diffRes.mismatchedPixels;
+        c1.width = 0;
+        c2.width = 0;
+      }
+
+      if (totalPixels > 0) {
+        const pct = ((totalMismatched / totalPixels) * 100).toFixed(2);
+        visualSummary = ` (${pct}% visual pixel delta via pixelmatch)`;
+      }
+    } catch {
+      // Visual pixel diff optional when running headless
+    }
+  }
+
+  onProgress?.(90, 'Finalizing File');
   const reportLines = entries.map((e) => `${e.type === 'added' ? '+ ' : e.type === 'removed' ? '- ' : '  '}${e.text}`);
   const reportBytes = new TextEncoder().encode(reportLines.join('\n'));
   onProgress?.(100, 'Ready');
@@ -786,7 +868,7 @@ export async function compareTwoPdfs(
     mimeType: 'text/plain',
     inputBytes: leftDoc.bytes.byteLength + rightDoc.bytes.byteLength,
     outputBytes: reportBytes.byteLength,
-    engineUsed: 'BentoPDF Needleman-Wunsch + Word Diff Engine',
+    engineUsed: 'BentoPDF Needleman-Wunsch + Pixelmatch Compare Engine',
     diffReport: {
       leftName: leftDoc.file.name,
       rightName: rightDoc.file.name,
@@ -796,6 +878,6 @@ export async function compareTwoPdfs(
     },
     summary: `Aligned ${pairs.length} page pair(s) (${leftDoc.pageCount} vs ${rightDoc.pageCount} pages) — detected ${
       entries.filter((e) => e.type !== 'equal').length
-    } line diff(s) and ${changedWordCount} changed word(s) via BentoPDF Compare Engine.`,
+    } line diff(s) and ${changedWordCount} changed word(s)${visualSummary} via BentoPDF Compare Engine.`,
   };
 }

@@ -1,4 +1,5 @@
 import { diffArrays, diffLines } from 'diff';
+import pixelmatch from 'pixelmatch';
 import type { DiffEntry } from '../pdfUtils';
 
 export interface BentoPageSignature {
@@ -183,3 +184,35 @@ export function bentoCompareDocumentLines(
 
   return { pairs, entries, changedWordCount };
 }
+
+export interface BentoPixelDiffResult {
+  mismatchedPixels: number;
+  totalPixels: number;
+  mismatchRatio: number;
+}
+
+/**
+ * Ported from BentoPDF compare engine: pixel-by-pixel visual diff using `pixelmatch`.
+ */
+export function bentoVisualPixelDiff(
+  leftRgba: Uint8ClampedArray | Uint8Array,
+  rightRgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  threshold = 0.1
+): BentoPixelDiffResult {
+  const totalPixels = Math.max(1, width * height);
+  if (leftRgba.length !== totalPixels * 4 || rightRgba.length !== totalPixels * 4) {
+    return { mismatchedPixels: 0, totalPixels, mismatchRatio: 0 };
+  }
+  const mismatchedPixels = pixelmatch(leftRgba, rightRgba, null, width, height, {
+    threshold,
+    includeAA: false,
+  });
+  return {
+    mismatchedPixels,
+    totalPixels,
+    mismatchRatio: mismatchedPixels / totalPixels,
+  };
+}
+

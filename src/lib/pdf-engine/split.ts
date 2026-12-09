@@ -1,11 +1,11 @@
-import { bentoSplitPdf, type BentoSplitMode, type BentoSplitOptions } from '../bentopdf';
+import { splitPdfWithBentoCpdf, type BentoSplitMode, type BentoSplitOptions } from '../bentopdf';
 import { bytesToBlob, ProcessResult, UploadedDocFile } from './types';
 
 export type SplitOperationMode = BentoSplitMode;
 export type SplitOptions = BentoSplitOptions;
 
 /**
- * BentoPDF split, extract, and remove-pages engine for browser and Node tests.
+ * BentoPDF split, extract, and remove-pages engine using CoherentPDF + pdf-lib + QPDF.
  */
 export async function splitPdfBytes(
   sourceBytes: Uint8Array,
@@ -19,8 +19,9 @@ export async function splitPdfBytes(
   mimeType: string;
   pageCount: number;
   summary: string;
+  engineLabel: string;
 }> {
-  return bentoSplitPdf(sourceBytes, sourceName, mode, options, onProgress);
+  return splitPdfWithBentoCpdf(sourceBytes, sourceName, mode, options, onProgress);
 }
 
 export async function splitOrExtractPdf(
@@ -37,7 +38,7 @@ export async function splitOrExtractPdf(
     inputBytes: doc.bytes.byteLength,
     outputBytes: result.bytes.byteLength,
     pageCount: result.pageCount,
-    engineUsed: 'BentoPDF Split & QPDF Repair Engine',
+    engineUsed: result.engineLabel,
     summary: result.summary,
   };
 }
