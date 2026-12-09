@@ -36,7 +36,7 @@ export const BLOG_ARTICLES: BlogArticle[] = [
     publishedAt: 'November 18, 2026',
     readTime: '5 min read',
     excerpt:
-      'Learn how DPI downsampling, JPEG quality curves, and PDF object streams work together to shrink bloated 25 MB documents down to email-ready sizes.',
+      'Learn how PDF structure affects file size and what quality-preserving optimization can and cannot do.',
     image: '/src/assets/images/blog_pdf_optimization_1796745653626.jpg',
     relatedToolSlug: 'compress-pdf',
     sections: [
@@ -48,16 +48,16 @@ export const BLOG_ARTICLES: BlogArticle[] = [
         ],
       },
       {
-        heading: 'Choosing the Right Compression Preset',
+        heading: 'Preserving Document Quality',
         paragraphs: [
-          'Screen reading only requires 120–144 DPI. By targeting GiantPDF’s Recommended Compression preset (130 DPI with 72% JPEG chroma quality), sharp typography and charts stay crisp while dropping total file weight by 60%–75%.',
-          'Reserve Less Compression (180 DPI) for print proofs and Extreme Compression (96 DPI) when strict government or HR portals impose a 2 MB ceiling.',
+          'GiantPDF optimizes PDF structure without converting pages into images or reducing image resolution. This keeps selectable text and vector graphics intact.',
+          'Structural optimization may save little or no space on already-optimized files or image-heavy scans. Signed PDFs are returned unchanged to avoid invalidating signatures.',
         ],
       },
       {
         heading: 'Object Stream Packing for Clean Vector Files',
         paragraphs: [
-          'Modern PDF 1.5+ object streams pack cross-reference tables and internal dictionaries tightly. GiantPDF automatically selects whichever output produces the smallest clean file without bloating lightweight text PDFs.',
+          'Modern PDF object streams can pack internal objects more efficiently. GiantPDF returns the original file if the optimized version is not smaller.',
         ],
       },
     ],

@@ -45,8 +45,6 @@ import {
 } from '../lib/pdfEngine';
 import {
   calculateReductionPercent,
-  COMPRESSION_PRESETS,
-  CompressionLevel,
   formatBytes,
   parsePageRange,
 } from '../lib/pdfUtils';
@@ -95,7 +93,6 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
   const [splitMode, setSplitMode] = useState<'range' | 'fixed-chunk' | 'every-page'>('range');
   const [rangeText, setRangeText] = useState('1-2');
   const [chunkSize, setChunkSize] = useState(1);
-  const [compressionLevel, setCompressionLevel] = useState<CompressionLevel>('recommended');
   const [ocrLang, setOcrLang] = useState('eng');
   const [imgPageSize, setImgPageSize] = useState<'a4' | 'letter' | 'fit'>('a4');
   const [imgOrientation, setImgOrientation] = useState<'portrait' | 'landscape'>('portrait');
@@ -361,7 +358,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
 
         case 'compress-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document to compress.');
-          output = await compressPdf(primaryDoc, compressionLevel, setProgress);
+          output = await compressPdf(primaryDoc, setProgress);
           break;
 
         case 'repair-pdf':
@@ -1210,27 +1207,12 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
             </div>
           )}
 
-          {/* Compress PDF Presets + First-Page Preview */}
+          {/* Compress PDF information and page previews */}
           {hasReadyInput && tool.slug === 'compress-pdf' && (
             <div className="space-y-5">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {(['extreme', 'recommended', 'less'] as CompressionLevel[]).map((lvl) => {
-                  const preset = COMPRESSION_PRESETS[lvl];
-                  const active = compressionLevel === lvl;
-                  return (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => setCompressionLevel(lvl)}
-                      className={`p-4 text-left rounded-xl border transition-colors ${
-                        active ? 'border-[#E5322D] bg-[#E5322D]/5' : 'border-neutral-200 bg-[#FAFAFA]'
-                      }`}
-                    >
-                      <div className="font-display text-sm font-semibold text-[#33333B]">{preset.label}</div>
-                      <p className="text-xs text-neutral-600 mt-1 leading-relaxed">{preset.description}</p>
-                    </button>
-                  );
-                })}
+              <div className="rounded-xl border border-neutral-200 bg-[#FAFAFA] p-4 text-[#33333B]">
+                <div className="font-display text-sm font-semibold">Quality-preserving optimization</div>
+                <p className="mt-1 text-sm leading-relaxed text-neutral-600">Text and images are not flattened or resampled. Some PDFs may not become smaller; signed files are kept unchanged.</p>
               </div>
 
               {pages.length > 0 && (

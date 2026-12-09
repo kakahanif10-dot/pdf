@@ -270,25 +270,25 @@ const RAW_SEEDS: RawToolSeed[] = [
   {
     slug: 'compress-pdf',
     name: 'Compress PDF',
-    shortDesc: 'Reduce PDF file size with Extreme, Recommended, or Less Compression.',
+    shortDesc: 'Optimize PDF structure while preserving text and image quality.',
     category: 'Optimize PDF',
     accent: 'coral',
     iconName: 'Minimize2',
     accept: '.pdf,application/pdf',
     multiple: false,
     h1: 'Compress PDF Online – Reduce File Size Without Losing Quality',
-    heroLead: 'Shrink bulky PDF attachments for email, portals, and fast web downloads with 3 precision presets.',
+    heroLead: 'Optimize your PDF without flattening selectable text or resampling images.',
     actionLabel: 'Compress PDF',
-    step2: 'Select Extreme, Recommended, or Less Compression depending on your target file size and clarity.',
+    step2: 'Review your pages. The optimizer preserves the original text and image quality.',
     step3: 'Click Compress PDF and review the exact KB saved before downloading your optimized file.',
     customFaqs: [
       {
-        question: 'Which PDF compression level should I choose?',
-        answer: 'Recommended Compression (130 DPI) delivers the best balance for everyday business documents. Choose Extreme for strict email upload limits or Less for print-ready clarity.',
+        question: 'Does compression affect text or image quality?',
+        answer: 'The optimizer does not rasterize pages or resample images. It packs the PDF structure while keeping text and images intact.'
       },
       {
         question: 'How much smaller will my PDF become?',
-        answer: 'Image-heavy scans typically shrink by 50% to 80%, while compact text-only PDFs are rebuilt with object streams for lean structure.',
+        answer: 'Savings depend on the document. PDFs that are already optimized may not become smaller, in which case the original file is returned.'
       },
       {
         question: 'Does GiantPDF show exact before-and-after file sizes?',
@@ -300,7 +300,7 @@ const RAW_SEEDS: RawToolSeed[] = [
       },
       {
         question: 'Are my files kept private during compression?',
-        answer: 'Yes. Compression runs locally inside your browser using canvas resampling and pdf-lib object stream packing.',
+        answer: 'Yes. Compression runs locally in your browser using PDF object stream packing.'
       },
     ],
     relatedSlugs: ['merge-pdf', 'repair-pdf', 'ocr-pdf', 'pdf-to-jpg', 'jpg-to-pdf', 'pdf-to-pdfa'],
