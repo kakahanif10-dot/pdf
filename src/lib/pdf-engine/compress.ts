@@ -1,7 +1,8 @@
 import { PDFDocument } from 'pdf-lib';
 import { COMPRESSION_PRESETS, CompressionLevel, sanitizeOutputName } from '../pdfUtils';
+import { submitServerConversionJob } from './asyncJobClient';
 import { pdfjsLib } from './renderer';
-import { bytesToBlob, ProcessResult, UploadedDocFile } from './types';
+import { bytesToBlob, ProcessResult, ProgressCallback, UploadedDocFile } from './types';
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const base64 = dataUrl.split(',')[1] || '';
@@ -14,16 +15,42 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
 }
 
 /**
- * Compresses a PDF in the browser using pdfjs-dist rasterization + JPEG re-encoding
- * coupled with pdf-lib object stream optimization, picking the smaller valid output
- * when lossless stream compaction beats rasterization on vector-only PDFs.
+ * Compresses a PDF via the server Ghostscript vector-preserving engine first
+ * (/screen, /ebook, /printer), falling back to client-side resampling when offline.
  */
 export async function compressPdf(
   doc: UploadedDocFile,
   level: CompressionLevel,
-  onProgress?: (pct: number) => void
+  onProgress?: ProgressCallback
 ): Promise<ProcessResult> {
   const preset = COMPRESSION_PRESETS[level];
+
+  const serverJob = await submitServerConversionJob(
+    {
+      operation: 'compress-pdf',
+      file: { bytes: doc.bytes, name: doc.file.name, mimeType: 'application/pdf' },
+      options: { compressionLevel: level },
+    },
+    onProgress
+  );
+
+  if (serverJob) {
+    return {
+      blob: bytesToBlob(serverJob.bytes, 'application/pdf'),
+      filename: serverJob.filename || sanitizeOutputName(doc.file.name, 'compressed'),
+      mimeType: 'application/pdf',
+      inputBytes: doc.bytes.byteLength,
+      outputBytes: serverJob.bytes.byteLength,
+      pageCount: serverJob.pageCount || doc.pageCount,
+      engineUsed: serverJob.engineUsed,
+      summary:
+        serverJob.summary ||
+        `${preset.label} applied with vector text & font preservation across ${doc.pageCount} page(s).`,
+    };
+  }
+
+  // Client-side fallback
+  onProgress?.(20, 'Analyzing Layout');
   const pdf = await pdfjsLib.getDocument({ data: doc.bytes.slice() }).promise;
   const out = await PDFDocument.create();
 
@@ -53,15 +80,15 @@ export async function compressPdf(
       width: baseViewport.width,
       height: baseViewport.height,
     });
-    onProgress?.(Math.round((i / pdf.numPages) * 92));
+    onProgress?.(25 + Math.round((i / pdf.numPages) * 65), 'Reconstructing Elements');
   }
 
+  onProgress?.(94, 'Finalizing File');
   out.setProducer('GiantPDF Browser Optimizer');
   out.setCreator('GiantPDF');
   const rasterSaved = await out.save({ useObjectStreams: true });
   let finalBytes = rasterSaved;
 
-  // On clean vector PDFs (especially in 'less' mode), structural object-stream optimization can be smaller
   if (rasterSaved.byteLength >= doc.bytes.byteLength) {
     const src = await PDFDocument.load(doc.bytes, { ignoreEncryption: true });
     src.setProducer('GiantPDF Browser Optimizer');
@@ -72,7 +99,7 @@ export async function compressPdf(
     }
   }
 
-  onProgress?.(100);
+  onProgress?.(100, 'Ready');
 
   return {
     blob: bytesToBlob(finalBytes, 'application/pdf'),
@@ -81,6 +108,7 @@ export async function compressPdf(
     inputBytes: doc.bytes.byteLength,
     outputBytes: finalBytes.byteLength,
     pageCount: out.getPageCount(),
+    engineUsed: 'Browser Raster/Object-Stream Fallback',
     summary: `${preset.label} applied across ${pdf.numPages} page(s).`,
   };
 }

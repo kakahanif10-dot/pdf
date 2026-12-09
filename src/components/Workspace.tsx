@@ -21,6 +21,7 @@ import {
   imagesToPdf,
   mergePdfDocuments,
   PageItem,
+  PipelineStage,
   ProcessResult,
   renderPdfThumbnails,
   rotatePdfPages,
@@ -79,6 +80,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [pipelineStage, setPipelineStage] = useState<PipelineStage>('Uploading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draggedPageIdx, setDraggedPageIdx] = useState<number | null>(null);
 
@@ -102,7 +104,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
   const [imgMargin, setImgMargin] = useState(24);
   const [htmlTab, setHtmlTab] = useState<'file' | 'code'>('file');
   const [htmlCode, setHtmlCode] = useState(SAMPLE_HTML_SNIPPET);
-  const [jpgDpiScale, setJpgDpiScale] = useState(2.0);
+  const [jpgDpiScale, setJpgDpiScale] = useState(150);
   const [pageNumPos, setPageNumPos] = useState<
     'bottom-center' | 'bottom-right' | 'bottom-left' | 'top-center' | 'top-right'
   >('bottom-center');
@@ -155,6 +157,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
     setResult(null);
     setErrorMsg(null);
     setProgress(0);
+    setPipelineStage('Uploading');
     setAnnotations([]);
     setPassword('');
     setHtmlTab('file');
@@ -317,10 +320,28 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
     await ingestFiles([sample]);
   }
 
+  const updateProgress = (pct: number, stage?: PipelineStage) => {
+    setProgress(pct);
+    if (stage) {
+      setPipelineStage(stage);
+    } else if (pct < 20) {
+      setPipelineStage('Uploading');
+    } else if (pct < 50) {
+      setPipelineStage('Analyzing Layout');
+    } else if (pct < 85) {
+      setPipelineStage('Reconstructing Elements');
+    } else if (pct < 100) {
+      setPipelineStage('Finalizing File');
+    } else {
+      setPipelineStage('Ready');
+    }
+  };
+
   async function handleRunTool() {
     setErrorMsg(null);
     setProcessing(true);
     setProgress(5);
+    setPipelineStage('Uploading');
 
     try {
       let output: ProcessResult;
@@ -330,7 +351,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
         case 'merge-pdf':
         case 'organize-pdf':
           if (!docs.length || !pages.length) throw new Error('Upload at least one PDF document.');
-          output = await mergePdfDocuments(docs, pages, setProgress);
+          output = await mergePdfDocuments(docs, pages, updateProgress);
           break;
 
         case 'split-pdf':
@@ -339,7 +360,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
             primaryDoc,
             splitMode,
             { rangeText, chunkSize },
-            setProgress
+            updateProgress
           );
           break;
 
@@ -347,7 +368,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
           if (!primaryDoc) throw new Error('Upload a PDF document first.');
           const selected = pages.filter((p) => p.selected).map((p) => p.pageIndex);
           if (selected.length === 0) throw new Error('Select at least one page thumbnail to remove.');
-          output = await splitOrExtractPdf(primaryDoc, 'remove', { selectedPageIndices: selected }, setProgress);
+          output = await splitOrExtractPdf(primaryDoc, 'remove', { selectedPageIndices: selected }, updateProgress);
           break;
         }
 
@@ -355,23 +376,23 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
           if (!primaryDoc) throw new Error('Upload a PDF document first.');
           const selected = pages.filter((p) => p.selected).map((p) => p.pageIndex);
           if (selected.length === 0) throw new Error('Select at least one page thumbnail to extract.');
-          output = await splitOrExtractPdf(primaryDoc, 'extract', { selectedPageIndices: selected }, setProgress);
+          output = await splitOrExtractPdf(primaryDoc, 'extract', { selectedPageIndices: selected }, updateProgress);
           break;
         }
 
         case 'compress-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document to compress.');
-          output = await compressPdf(primaryDoc, compressionLevel, setProgress);
+          output = await compressPdf(primaryDoc, compressionLevel, updateProgress);
           break;
 
         case 'repair-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document to repair.');
-          output = await repairPdf(primaryDoc, setProgress);
+          output = await repairPdf(primaryDoc, updateProgress);
           break;
 
         case 'ocr-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document for OCR recognition.');
-          output = await ocrPdf(primaryDoc, ocrLang, setProgress);
+          output = await ocrPdf(primaryDoc, ocrLang, updateProgress);
           break;
 
         case 'jpg-to-pdf':
@@ -379,7 +400,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
           output = await imagesToPdf(
             imageItems.map((i) => i.file),
             { pageSize: imgPageSize, orientation: imgOrientation, margin: imgMargin },
-            setProgress
+            updateProgress
           );
           break;
 
@@ -387,7 +408,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
         case 'powerpoint-to-pdf':
         case 'excel-to-pdf':
           if (rawFiles.length === 0) throw new Error('Upload a document file to convert.');
-          output = await officeOrHtmlToPdf(tool.slug, rawFiles[0], undefined, setProgress);
+          output = await officeOrHtmlToPdf(tool.slug, rawFiles[0], undefined, updateProgress);
           break;
 
         case 'html-to-pdf':
@@ -395,33 +416,33 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
             tool.slug,
             htmlTab === 'file' ? rawFiles[0] || null : null,
             htmlTab === 'code' ? htmlCode : undefined,
-            setProgress
+            updateProgress
           );
           break;
 
         case 'pdf-to-jpg':
           if (!primaryDoc) throw new Error('Upload a PDF document to render as JPGs.');
-          output = await pdfToJpgZip(primaryDoc, jpgDpiScale, setProgress);
+          output = await pdfToJpgZip(primaryDoc, jpgDpiScale, updateProgress);
           break;
 
         case 'pdf-to-word':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'word', setProgress);
+          output = await pdfToOfficeOrPdfA(primaryDoc, 'word', updateProgress);
           break;
 
         case 'pdf-to-excel':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'excel', setProgress);
+          output = await pdfToOfficeOrPdfA(primaryDoc, 'excel', updateProgress);
           break;
 
         case 'pdf-to-powerpoint':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'powerpoint', setProgress);
+          output = await pdfToOfficeOrPdfA(primaryDoc, 'powerpoint', updateProgress);
           break;
 
         case 'pdf-to-pdfa':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'pdfa', setProgress);
+          output = await pdfToOfficeOrPdfA(primaryDoc, 'pdfa', updateProgress);
           break;
 
         case 'rotate-pdf': {
@@ -430,7 +451,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
           pages.forEach((p) => {
             rotMap[p.pageIndex] = p.rotation;
           });
-          output = await rotatePdfPages(primaryDoc, rotMap, setProgress);
+          output = await rotatePdfPages(primaryDoc, rotMap, updateProgress);
           break;
         }
 
@@ -444,7 +465,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
               fontSize: pageNumSize,
               format: pageNumFormat,
             },
-            setProgress
+            updateProgress
           );
           break;
 
@@ -459,48 +480,48 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
               fontSize: watermarkSize,
               colorHex: watermarkColor,
             },
-            setProgress
+            updateProgress
           );
           break;
 
         case 'crop-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await cropPdfMargins(primaryDoc, cropMargins, setProgress);
+          output = await cropPdfMargins(primaryDoc, cropMargins, updateProgress);
           break;
 
         case 'edit-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
           if (annotations.length === 0) throw new Error('Click on the page preview to place at least one edit.');
-          output = await applyAnnotationsOrSignatureOrRedaction(primaryDoc, annotations, 'edited', setProgress);
+          output = await applyAnnotationsOrSignatureOrRedaction(primaryDoc, annotations, 'edited', updateProgress);
           break;
 
         case 'sign-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
           if (annotations.length === 0) throw new Error('Draw or type your signature and click on the page preview to place it.');
-          output = await applyAnnotationsOrSignatureOrRedaction(primaryDoc, annotations, 'signed', setProgress);
+          output = await applyAnnotationsOrSignatureOrRedaction(primaryDoc, annotations, 'signed', updateProgress);
           break;
 
         case 'redact-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
           if (annotations.length === 0) throw new Error('Click on the page preview to place at least one redaction box.');
-          output = await applyAnnotationsOrSignatureOrRedaction(primaryDoc, annotations, 'redacted', setProgress);
+          output = await applyAnnotationsOrSignatureOrRedaction(primaryDoc, annotations, 'redacted', updateProgress);
           break;
 
         case 'protect-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await protectOrUnlockPdf(primaryDoc, 'protect', password, setProgress);
+          output = await protectOrUnlockPdf(primaryDoc, 'protect', password, updateProgress);
           break;
 
         case 'unlock-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await protectOrUnlockPdf(primaryDoc, 'unlock', password, setProgress);
+          output = await protectOrUnlockPdf(primaryDoc, 'unlock', password, updateProgress);
           break;
 
         case 'compare-pdf':
           if (!primaryDoc || !compareRightDoc) {
             throw new Error('Load both Document A and Document B to run a comparison.');
           }
-          output = await compareTwoPdfs(primaryDoc, compareRightDoc, setProgress);
+          output = await compareTwoPdfs(primaryDoc, compareRightDoc, updateProgress);
           break;
 
         default:
@@ -664,6 +685,12 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
                     <span className="font-semibold text-emerald-700">
                       Saved {calculateReductionPercent(result.inputBytes, result.outputBytes)}%
                     </span>
+                  </>
+                )}
+                {result.engineUsed && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-neutral-700">{result.engineUsed}</span>
                   </>
                 )}
               </div>
@@ -1385,9 +1412,9 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
               <button
                 type="button"
-                onClick={() => setJpgDpiScale(1.5)}
+                onClick={() => setJpgDpiScale(150)}
                 className={`p-4 text-left rounded-xl border ${
-                  jpgDpiScale === 1.5 ? 'border-[#E5322D] bg-[#E5322D]/5' : 'border-neutral-200 bg-[#FAFAFA]'
+                  jpgDpiScale === 150 ? 'border-[#E5322D] bg-[#E5322D]/5' : 'border-neutral-200 bg-[#FAFAFA]'
                 }`}
               >
                 <div className="font-display text-sm font-semibold text-[#33333B]">Standard Web (150 DPI)</div>
@@ -1395,9 +1422,9 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
               </button>
               <button
                 type="button"
-                onClick={() => setJpgDpiScale(2.5)}
+                onClick={() => setJpgDpiScale(250)}
                 className={`p-4 text-left rounded-xl border ${
-                  jpgDpiScale === 2.5 ? 'border-[#E5322D] bg-[#E5322D]/5' : 'border-neutral-200 bg-[#FAFAFA]'
+                  jpgDpiScale === 250 ? 'border-[#E5322D] bg-[#E5322D]/5' : 'border-neutral-200 bg-[#FAFAFA]'
                 }`}
               >
                 <div className="font-display text-sm font-semibold text-[#33333B]">High Resolution (250 DPI)</div>
@@ -1592,18 +1619,42 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
             />
           )}
 
-          {/* Progress Bar */}
+          {/* Multi-Stage Pipeline Progress Bar */}
           {processing && (
-            <div className="space-y-1.5" role="status" aria-live="polite">
-              <div className="flex justify-between text-xs font-medium text-neutral-600">
-                <span>Processing in browser...</span>
-                <span className="font-mono tabular-nums">{progress}%</span>
+            <div className="space-y-2.5 p-4 bg-[#FAFAFA] border border-neutral-200 rounded-xl" role="status" aria-live="polite">
+              <div className="flex justify-between text-xs font-semibold text-[#33333B]">
+                <span>{pipelineStage}...</span>
+                <span className="font-mono tabular-nums text-[#E5322D]">{progress}%</span>
               </div>
               <div className="w-full h-2 bg-neutral-200 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-[#E5322D] transition-all duration-200"
                   style={{ width: `${Math.max(8, progress)}%` }}
                 />
+              </div>
+              <div className="grid grid-cols-4 gap-2 pt-0.5 text-[11px] font-medium">
+                {(['Uploading', 'Analyzing Layout', 'Reconstructing Elements', 'Finalizing File'] as const).map(
+                  (stageLabel, sIdx) => {
+                    const order = ['Uploading', 'Analyzing Layout', 'Reconstructing Elements', 'Finalizing File', 'Ready'];
+                    const curIdx = order.indexOf(pipelineStage);
+                    const done = curIdx > sIdx || pipelineStage === 'Ready';
+                    const active = curIdx === sIdx;
+                    return (
+                      <div
+                        key={stageLabel}
+                        className={`truncate ${
+                          done
+                            ? 'text-emerald-700 font-semibold'
+                            : active
+                              ? 'text-[#E5322D] font-semibold'
+                              : 'text-neutral-400'
+                        }`}
+                      >
+                        {stageLabel}
+                      </div>
+                    );
+                  }
+                )}
               </div>
             </div>
           )}

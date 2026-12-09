@@ -8,7 +8,9 @@ import { createServer as createViteServer } from 'vite';
 import { buildSsrHeadMarkup } from './src/utils/seo.ts';
 import { PDF_TOOLS } from './src/data/tools.ts';
 import { executeServerConversion } from './src/server/convertCore.ts';
-import { validateContactInput } from './src/lib/pdfUtils.ts';
+import { detectNativeCapabilities } from './src/server/capabilities.ts';
+import { conversionJobQueue } from './src/server/jobQueue.ts';
+import { CompressionLevel, validateContactInput } from './src/lib/pdfUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,10 +37,15 @@ async function createServer() {
   const port = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
 
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'giantpdf', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/capabilities', async (_req, res) => {
+    const capabilities = await detectNativeCapabilities();
+    res.json({ ok: true, capabilities });
   });
 
   // Serve Tesseract worker, WASM core, and traineddata locally so OCR works without external CDN
@@ -78,7 +85,101 @@ async function createServer() {
     });
   });
 
-  // Server conversion endpoints ready for Gotenberg / LibreOffice worker integration
+  // Asynchronous job queue API for long-running high-fidelity document pipelines
+  app.post('/api/jobs/convert', upload.single('file'), (req, res) => {
+    const operation = String(req.body?.operation || req.query?.operation || '');
+    const file = req.file;
+    const htmlPayload = req.body?.html ? String(req.body.html) : undefined;
+
+    if (!operation) {
+      res.status(400).json({ error: 'Missing conversion operation.' });
+      return;
+    }
+    if (!file && !htmlPayload) {
+      res.status(400).json({ error: 'No file or HTML payload supplied for conversion.' });
+      return;
+    }
+
+    const compressionLevel = req.body?.compressionLevel as CompressionLevel | undefined;
+    const ocrLanguage = req.body?.ocrLanguage ? String(req.body.ocrLanguage) : undefined;
+    const password = req.body?.password ? String(req.body.password) : undefined;
+    const dpi = req.body?.dpi ? Number(req.body.dpi) : undefined;
+
+    const job = conversionJobQueue.enqueue({
+      operation,
+      file: file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
+      htmlPayload,
+      options: { compressionLevel, ocrLanguage, password, dpi },
+    });
+
+    res.status(202).json({
+      ok: true,
+      job,
+      statusUrl: `/api/jobs/${job.id}`,
+      eventsUrl: `/api/jobs/${job.id}/events`,
+      downloadUrl: `/api/jobs/${job.id}/download`,
+    });
+  });
+
+  app.get('/api/jobs/:jobId', (req, res) => {
+    const snap = conversionJobQueue.getSnapshot(String(req.params.jobId || ''));
+    if (!snap) {
+      res.status(404).json({ error: 'Conversion job not found or expired.' });
+      return;
+    }
+    res.json({ ok: true, job: snap });
+  });
+
+  app.get('/api/jobs/:jobId/events', (req, res) => {
+    const jobId = String(req.params.jobId || '');
+    const initial = conversionJobQueue.getSnapshot(jobId);
+    if (!initial) {
+      res.status(404).json({ error: 'Conversion job not found or expired.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendSnap = (snap: typeof initial) => {
+      res.write(`data: ${JSON.stringify(snap)}\n\n`);
+    };
+
+    sendSnap(initial);
+    if (initial.status === 'completed' || initial.status === 'failed') {
+      res.end();
+      return;
+    }
+
+    const unsub = conversionJobQueue.subscribe(jobId, (snap) => {
+      sendSnap(snap);
+      if (snap.status === 'completed' || snap.status === 'failed') {
+        unsub();
+        res.end();
+      }
+    });
+
+    req.on('close', () => {
+      unsub();
+    });
+  });
+
+  app.get('/api/jobs/:jobId/download', (req, res) => {
+    const jobId = String(req.params.jobId || '');
+    const payload = conversionJobQueue.consumeResultBuffer(jobId);
+    if (!payload) {
+      res.status(404).json({ error: 'Result file already purged or job incomplete.' });
+      return;
+    }
+    res.setHeader('Content-Type', payload.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${payload.filename}"`);
+    res.setHeader('X-GiantPDF-Retention', '0s-memory-purged');
+    res.send(payload.buffer);
+  });
+
+  // Direct synchronous conversion endpoint (backward-compatible)
   app.post('/api/convert/:operation', upload.single('file'), async (req, res) => {
     const operation = String(req.params.operation || '');
     const file = req.file;
@@ -92,13 +193,23 @@ async function createServer() {
       const converted = await executeServerConversion(
         operation,
         file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
-        req.body?.html ? String(req.body.html) : undefined
+        req.body?.html ? String(req.body.html) : undefined,
+        {
+          compressionLevel: req.body?.compressionLevel as CompressionLevel | undefined,
+          ocrLanguage: req.body?.ocrLanguage ? String(req.body.ocrLanguage) : undefined,
+          password: req.body?.password ? String(req.body.password) : undefined,
+          dpi: req.body?.dpi ? Number(req.body.dpi) : undefined,
+        }
       );
-      if (converted.kind === 'pdf' && converted.pdfBuffer && converted.filename) {
-        res.setHeader('Content-Type', 'application/pdf');
+      const outBuf = converted.pdfBuffer || converted.binaryBuffer;
+      if ((converted.kind === 'pdf' || converted.kind === 'binary') && outBuf && converted.filename) {
+        res.setHeader('Content-Type', converted.mimeType || 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename="${converted.filename}"`);
         res.setHeader('X-GiantPDF-Retention', '0s-memory-purged');
-        res.send(converted.pdfBuffer);
+        if (converted.engineUsed) {
+          res.setHeader('X-GiantPDF-Engine', converted.engineUsed);
+        }
+        res.send(outBuf);
         return;
       }
       res.json(converted.json);

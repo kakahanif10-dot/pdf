@@ -1,5 +1,15 @@
 import type { DiffEntry } from '../pdfUtils';
 
+export type PipelineStage =
+  | 'Uploading'
+  | 'Analyzing Layout'
+  | 'Reconstructing Elements'
+  | 'Finalizing File'
+  | 'Ready'
+  | 'Failed';
+
+export type ProgressCallback = (pct: number, stage?: PipelineStage) => void;
+
 export interface UploadedDocFile {
   id: string;
   file: File;
@@ -34,6 +44,7 @@ export interface ProcessResult {
   inputBytes: number;
   pageCount?: number;
   summary: string;
+  engineUsed?: string;
   previewImages?: string[];
   extractedText?: string;
   diffReport?: {

@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { ExtractedPageContent } from '../officeBuilders';
+import { analyzePdfDocumentLayout, type AnalyzedPageLayout } from '../layoutAnalyzer';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
 
@@ -48,32 +49,46 @@ export async function renderSinglePageDataUrl(
   return canvas.toDataURL('image/png');
 }
 
-export async function extractPdfTextByPage(bytes: Uint8Array): Promise<ExtractedPageContent[]> {
+export async function extractPdfLayoutByPage(
+  bytes: Uint8Array,
+  options?: { includeVisualSnapshots?: boolean; snapshotScale?: number }
+): Promise<AnalyzedPageLayout[]> {
   const pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
-  const pages: ExtractedPageContent[] = [];
+  const analyzed = await analyzePdfDocumentLayout(pdf);
 
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const textContent = await page.getTextContent();
-    const lines: string[] = [];
-    let currentLine = '';
-    let lastY: number | null = null;
-
-    for (const item of textContent.items) {
-      if (!('str' in item)) continue;
-      const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
-      if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
-        if (currentLine.trim()) lines.push(currentLine.trim());
-        currentLine = item.str;
-      } else {
-        currentLine += (currentLine && item.str ? ' ' : '') + item.str;
+  if (options?.includeVisualSnapshots && typeof document !== 'undefined') {
+    const scale = options.snapshotScale ?? 1.4;
+    for (const pageInfo of analyzed) {
+      if (pageInfo.blocks.length === 0 || pageInfo.hasRasterImages || pageInfo.hasVectorGraphics) {
+        try {
+          const page = await pdf.getPage(pageInfo.pageNumber);
+          const viewport = page.getViewport({ scale });
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            canvas.width = Math.max(1, Math.floor(viewport.width));
+            canvas.height = Math.max(1, Math.floor(viewport.height));
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+            pageInfo.snapshotDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+          }
+        } catch {
+          // Visual snapshot optional
+        }
       }
-      lastY = y;
     }
-    if (currentLine.trim()) lines.push(currentLine.trim());
-    pages.push({ pageNumber: i, lines });
   }
-  return pages;
+
+  return analyzed;
+}
+
+export async function extractPdfTextByPage(bytes: Uint8Array): Promise<ExtractedPageContent[]> {
+  const analyzed = await extractPdfLayoutByPage(bytes);
+  return analyzed.map((p) => ({
+    pageNumber: p.pageNumber,
+    lines: p.lines,
+  }));
 }
 
 export { pdfjsLib };
