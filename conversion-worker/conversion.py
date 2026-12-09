@@ -68,6 +68,8 @@ def convert(operation: str, directory: Path, preset: str = 'ebook', language: st
     elif operation == 'pdf-to-excel':
         import pdfplumber
         from openpyxl import Workbook
+        from openpyxl.styles import Alignment
+        from openpyxl.utils import get_column_letter
         workbook = Workbook()
         workbook.remove(workbook.active)
         tables_found = 0
@@ -75,15 +77,25 @@ def convert(operation: str, directory: Path, preset: str = 'ebook', language: st
             if len(pdf.pages) > 500:
                 raise ValueError('PDF exceeds the 500-page limit.')
             for page_number, page in enumerate(pdf.pages, 1):
-                for table in page.extract_tables():
-                    if not table:
+                for table in page.find_tables():
+                    rows = table.extract()
+                    if not rows:
                         continue
                     tables_found += 1
                     sheet = workbook.create_sheet(f'P{page_number} T{tables_found}'[:31])
-                    for row in table:
+                    column_widths = {}
+                    for row_number, (row, geometry) in enumerate(zip(rows, table.rows), 1):
                         sheet.append([str(cell) if cell is not None else '' for cell in row])
-                        for cell in sheet[sheet.max_row]:
+                        sheet.row_dimensions[row_number].height = min(geometry.bbox[3] - geometry.bbox[1], 409.5)
+                        for column_number, bounds in enumerate(geometry.cells, 1):
+                            if bounds:
+                                width = bounds[2] - bounds[0]
+                                column_widths[column_number] = min(column_widths.get(column_number, width), width)
+                        for cell in sheet[row_number]:
                             cell.data_type = 's'
+                            cell.alignment = Alignment(vertical='top', wrap_text='\n' in (cell.value or ''))
+                    for column_number, width in column_widths.items():
+                        sheet.column_dimensions[get_column_letter(column_number)].width = min(max(width / 7, 1), 255)
         if not tables_found:
             raise ValueError('No tables detected; a spreadsheet was not created.')
         workbook.save(output)

@@ -1,5 +1,6 @@
 import zipfile
 
+import pytest
 from openpyxl import load_workbook
 from reportlab.pdfgen import canvas
 
@@ -31,6 +32,10 @@ def test_pdf_to_excel_detects_table_and_does_not_execute_formulas(tmp_path):
     assert ('Supplies', '42') in rows
     formula_cell = next(cell for row in workbook.active for cell in row if cell.value == '=1+1')
     assert formula_cell.data_type == 's'
+    assert workbook.active.column_dimensions['A'].width == pytest.approx(110 / 7)
+    assert workbook.active.column_dimensions['B'].width == pytest.approx(120 / 7)
+    assert workbook.active.row_dimensions[1].height == 30
+    assert workbook.active['A1'].alignment.vertical == 'top'
 
 
 def test_pdf_to_word_creates_editable_document(tmp_path):
