@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import './src/server/loadEnv.ts';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -9,7 +10,7 @@ import { buildSsrHeadMarkup } from './src/utils/seo.ts';
 import { PDF_TOOLS } from './src/data/tools.ts';
 import { executeServerConversion, SERVER_CONVERT_OPERATIONS } from './src/server/convertCore.ts';
 import { detectNativeCapabilities } from './src/server/capabilities.ts';
-import { conversionJobQueue } from './src/server/jobQueue.ts';
+import { conversionJobQueue, type ConversionJobSnapshot } from './src/server/jobQueue.ts';
 import { CompressionLevel, validateContactInput } from './src/lib/pdfUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -86,7 +87,7 @@ async function createServer() {
   });
 
   // Asynchronous job queue API for long-running high-fidelity document pipelines
-  app.post('/api/jobs/convert', upload.single('file'), (req, res) => {
+  app.post('/api/jobs/convert', upload.single('file'), async (req, res) => {
     const operation = String(req.body?.operation || req.query?.operation || '');
     const file = req.file;
     const htmlPayload = req.body?.html ? String(req.body.html) : undefined;
@@ -105,12 +106,18 @@ async function createServer() {
     const password = req.body?.password ? String(req.body.password) : undefined;
     const dpi = req.body?.dpi ? Number(req.body.dpi) : undefined;
 
-    const job = conversionJobQueue.enqueue({
-      operation,
-      file: file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
-      htmlPayload,
-      options: { compressionLevel, ocrLanguage, password, dpi },
-    });
+    let job: Awaited<ReturnType<typeof conversionJobQueue.enqueue>>;
+    try {
+      job = await conversionJobQueue.enqueue({
+        operation,
+        file: file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
+        htmlPayload,
+        options: { compressionLevel, ocrLanguage, password, dpi },
+      });
+    } catch {
+      res.status(503).json({ ok: false, error: 'Conversion queue is temporarily unavailable.' });
+      return;
+    }
 
     if (!job) {
       res.setHeader('Retry-After', '5');
@@ -130,18 +137,28 @@ async function createServer() {
     });
   });
 
-  app.get('/api/jobs/:jobId', (req, res) => {
-    const snap = conversionJobQueue.getSnapshot(String(req.params.jobId || ''));
-    if (!snap) {
-      res.status(404).json({ error: 'Conversion job not found or expired.' });
-      return;
+  app.get('/api/jobs/:jobId', async (req, res) => {
+    try {
+      const snap = await conversionJobQueue.getSnapshot(String(req.params.jobId || ''));
+      if (!snap) {
+        res.status(404).json({ error: 'Conversion job not found or expired.' });
+        return;
+      }
+      res.json({ ok: true, job: snap });
+    } catch {
+      res.status(503).json({ error: 'Conversion queue is temporarily unavailable.' });
     }
-    res.json({ ok: true, job: snap });
   });
 
-  app.get('/api/jobs/:jobId/events', (req, res) => {
+  app.get('/api/jobs/:jobId/events', async (req, res) => {
     const jobId = String(req.params.jobId || '');
-    const initial = conversionJobQueue.getSnapshot(jobId);
+    let initial: ConversionJobSnapshot | null;
+    try {
+      initial = await conversionJobQueue.getSnapshot(jobId);
+    } catch {
+      res.status(503).json({ error: 'Conversion queue is temporarily unavailable.' });
+      return;
+    }
     if (!initial) {
       res.status(404).json({ error: 'Conversion job not found or expired.' });
       return;
@@ -152,40 +169,52 @@ async function createServer() {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    const sendSnap = (snap: typeof initial) => {
+    let finished = false;
+    let unsubscribe = () => {};
+    const sendSnap = (snap: ConversionJobSnapshot) => {
+      if (finished) return;
       res.write(`data: ${JSON.stringify(snap)}\n\n`);
+      if (snap.status === 'completed' || snap.status === 'failed') {
+        finished = true;
+        unsubscribe();
+        res.end();
+      }
     };
 
     sendSnap(initial);
-    if (initial.status === 'completed' || initial.status === 'failed') {
-      res.end();
-      return;
-    }
+    if (finished) return;
 
-    const unsub = conversionJobQueue.subscribe(jobId, (snap) => {
-      sendSnap(snap);
-      if (snap.status === 'completed' || snap.status === 'failed') {
-        unsub();
+    unsubscribe = conversionJobQueue.subscribe(jobId, sendSnap);
+    req.on('close', unsubscribe);
+
+    try {
+      const latest = await conversionJobQueue.getSnapshot(jobId);
+      if (latest) sendSnap(latest);
+      else if (!finished) {
+        unsubscribe();
         res.end();
       }
-    });
-
-    req.on('close', () => {
-      unsub();
-    });
+    } catch {
+      unsubscribe();
+      if (!res.writableEnded) res.end();
+    }
   });
 
-  app.get('/api/jobs/:jobId/download', (req, res) => {
-    const jobId = String(req.params.jobId || '');
-    const payload = conversionJobQueue.consumeResultBuffer(jobId);
-    if (!payload) {
-      res.status(404).json({ error: 'Result file already purged or job incomplete.' });
-      return;
+  app.get('/api/jobs/:jobId/download', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '');
+      const payload = await conversionJobQueue.consumeResultBuffer(jobId);
+      if (!payload) {
+        res.status(404).json({ error: 'Result file already purged or job incomplete.' });
+        return;
+      }
+      res.setHeader('Content-Type', payload.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${payload.filename}"`);
+      res.setHeader('X-GiantPDF-Retention', '0s-memory-purged');
+      res.send(payload.buffer);
+    } catch {
+      res.status(503).json({ error: 'Conversion queue is temporarily unavailable.' });
     }
-    res.setHeader('Content-Type', payload.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${payload.filename}"`);
-    res.setHeader('X-GiantPDF-Retention', '0s-memory-purged');
-    res.send(payload.buffer);
   });
 
   // Direct synchronous conversion endpoint (backward-compatible)
