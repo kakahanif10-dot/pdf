@@ -30,6 +30,7 @@ interface StoredJobRecord extends ConversionJobSnapshot {
 }
 
 const JOB_TTL_MS = 5 * 60 * 1000;
+const MAX_OUTSTANDING_JOBS = 8;
 
 /**
  * Isolated asynchronous conversion queue managing multi-stage processing,
@@ -53,7 +54,14 @@ class ConversionJobQueue {
     file?: ConvertFilePayload;
     htmlPayload?: string;
     options?: ConvertOptions;
-  }): ConversionJobSnapshot {
+  }): ConversionJobSnapshot | null {
+    const outstandingJobs = [...this.jobs.values()].filter(
+      (job) => job.status === 'queued' || job.status === 'processing' || Boolean(job.resultBuffer)
+    ).length;
+    if (outstandingJobs >= MAX_OUTSTANDING_JOBS) {
+      return null;
+    }
+
     const id = `job_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const inputBytes = params.file
       ? params.file.buffer.byteLength
@@ -197,7 +205,8 @@ class ConversionJobQueue {
   private pruneExpired() {
     const now = Date.now();
     for (const [id, rec] of this.jobs.entries()) {
-      if (now - rec.createdAt > JOB_TTL_MS) {
+      const terminal = rec.status === 'completed' || rec.status === 'failed';
+      if (terminal && now - rec.createdAt > JOB_TTL_MS) {
         rec.resultBuffer = undefined;
         this.jobs.delete(id);
       }

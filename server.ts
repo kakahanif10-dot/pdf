@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { buildSsrHeadMarkup } from './src/utils/seo.ts';
 import { PDF_TOOLS } from './src/data/tools.ts';
-import { executeServerConversion } from './src/server/convertCore.ts';
+import { executeServerConversion, SERVER_CONVERT_OPERATIONS } from './src/server/convertCore.ts';
 import { detectNativeCapabilities } from './src/server/capabilities.ts';
 import { conversionJobQueue } from './src/server/jobQueue.ts';
 import { CompressionLevel, validateContactInput } from './src/lib/pdfUtils.ts';
@@ -91,8 +91,8 @@ async function createServer() {
     const file = req.file;
     const htmlPayload = req.body?.html ? String(req.body.html) : undefined;
 
-    if (!operation) {
-      res.status(400).json({ error: 'Missing conversion operation.' });
+    if (!operation || !SERVER_CONVERT_OPERATIONS.has(operation)) {
+      res.status(400).json({ error: 'Missing or unsupported conversion operation.' });
       return;
     }
     if (!file && !htmlPayload) {
@@ -111,6 +111,15 @@ async function createServer() {
       htmlPayload,
       options: { compressionLevel, ocrLanguage, password, dpi },
     });
+
+    if (!job) {
+      res.setHeader('Retry-After', '5');
+      res.status(503).json({
+        ok: false,
+        error: 'Conversion queue is at capacity. Retry this request shortly.',
+      });
+      return;
+    }
 
     res.status(202).json({
       ok: true,

@@ -125,6 +125,7 @@ test('ConversionJobQueue processes jobs asynchronously through multi-stage lifec
     operation: 'pdf-to-word',
     file: { buffer: pdfBytes, originalname: 'async-test.pdf' },
   });
+  assert.ok(job, 'queue should accept a job while capacity is available');
 
   let finalSnap = conversionJobQueue.getSnapshot(job.id);
   for (let i = 0; i < 40; i++) {
