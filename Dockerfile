@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM oven/bun:1-debian
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NODE_ENV=production
@@ -41,12 +41,12 @@ WORKDIR /app
 COPY workers/python/requirements.txt /app/workers/python/requirements.txt
 RUN python3 -m pip install --no-cache-dir --break-system-packages -r /app/workers/python/requirements.txt
 
-# Install Node.js dependencies and build frontend bundle
-COPY package.json package-lock.json* ./
-RUN npm ci
+# Install dependencies from the repository's committed Bun lockfile
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production=false
 
 COPY . .
-RUN npm run build
+RUN bun run build
 
 EXPOSE 3000
-CMD ["npm", "run", "start"]
+CMD ["bun", "run", "start"]

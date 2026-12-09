@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
+    "worker": "bun workers/conversionWorker.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
@@ -23,8 +24,10 @@
     "@tesseract.js-data/spa": "^1.0.0",
     "@types/multer": "^2.3.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "bullmq": "^6.7.13",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "ioredis": "^6.1.1",
     "jszip": "^3.10.2",
     "lucide-react": "^0.546.0",
     "mammoth": "^1.13.1",

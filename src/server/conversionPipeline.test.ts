@@ -1,11 +1,14 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import * as XLSX from 'xlsx';
 import { detectNativeCapabilities } from './capabilities.ts';
 import { executeServerConversion } from './convertCore.ts';
+import { createConversionWorker } from './conversionWorker.ts';
 import { conversionJobQueue } from './jobQueue.ts';
+
+after(async () => conversionJobQueue.close());
 
 async function createRichMultiElementPdf(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -119,28 +122,31 @@ test('Ghostscript server engine compresses PDFs without rasterizing vector text 
   assert.ok(pdfa.pdfBuffer && pdfa.pdfBuffer.subarray(0, 5).toString('ascii') === '%PDF-');
 });
 
-test('ConversionJobQueue processes jobs asynchronously through multi-stage lifecycle and purges buffer on consume', async () => {
+test('ConversionJobQueue processes jobs asynchronously through multi-stage lifecycle and purges buffer on consume', async (t) => {
+  const worker = createConversionWorker();
+  t.after(() => worker.close());
   const pdfBytes = await createRichMultiElementPdf();
-  const job = conversionJobQueue.enqueue({
+  const job = await conversionJobQueue.enqueue({
     operation: 'pdf-to-word',
     file: { buffer: pdfBytes, originalname: 'async-test.pdf' },
   });
+  assert.ok(job, 'queue should accept a job while capacity is available');
 
-  let finalSnap = conversionJobQueue.getSnapshot(job.id);
+  let finalSnap = await conversionJobQueue.getSnapshot(job.id);
   for (let i = 0; i < 40; i++) {
     if (finalSnap && (finalSnap.status === 'completed' || finalSnap.status === 'failed')) break;
     await new Promise((r) => setTimeout(r, 100));
-    finalSnap = conversionJobQueue.getSnapshot(job.id);
+    finalSnap = await conversionJobQueue.getSnapshot(job.id);
   }
 
   assert.equal(finalSnap?.status, 'completed');
   assert.equal(finalSnap?.stage, 'Ready');
   assert.equal(finalSnap?.progress, 100);
 
-  const dl = conversionJobQueue.consumeResultBuffer(job.id);
+  const dl = await conversionJobQueue.consumeResultBuffer(job.id);
   assert.ok(dl && dl.buffer.byteLength > 500);
   // Second consume must return null (zero-retention purge verified)
-  assert.equal(conversionJobQueue.consumeResultBuffer(job.id), null);
+  assert.equal(await conversionJobQueue.consumeResultBuffer(job.id), null);
 });
 
 test('Ghostscript unlock-pdf decrypts password-protected PDF without rasterizing vector text', async () => {

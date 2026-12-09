@@ -1,11 +1,8 @@
-import crypto from 'crypto';
-import { EventEmitter } from 'events';
-import {
-  ConvertFilePayload,
-  ConvertOptions,
-  executeServerConversion,
-  PipelineStage,
-} from './convertCore.ts';
+import { EventEmitter } from 'node:events';
+import { Job, Queue, QueueEvents } from 'bullmq';
+import type { ConvertFilePayload, ConvertOptions, PipelineStage } from './convertCore.ts';
+import { CONVERSION_QUEUE_NAME, type ConversionJobData, type ConversionJobResult } from './conversionQueueTypes.ts';
+import { createRedisConnection } from './redisConnection.ts';
 
 export interface ConversionJobSnapshot {
   id: string;
@@ -25,183 +22,186 @@ export interface ConversionJobSnapshot {
   createdAt: number;
 }
 
-interface StoredJobRecord extends ConversionJobSnapshot {
-  resultBuffer?: Buffer;
+const JOB_TTL_MS = 5 * 60 * 1000;
+const MAX_OUTSTANDING_JOBS = 8;
+const RESULT_CONSUMED_PREFIX = 'conversion:downloaded:';
+
+function isPipelineStage(value: unknown): value is PipelineStage {
+  return [
+    'Uploading',
+    'Analyzing Layout',
+    'Reconstructing Elements',
+    'Finalizing File',
+    'Ready',
+    'Failed',
+  ].includes(String(value));
 }
 
-const JOB_TTL_MS = 5 * 60 * 1000;
-
-/**
- * Isolated asynchronous conversion queue managing multi-stage processing,
- * real-time progress events (for SSE/polling), concurrency limits, and 0s post-download memory purge.
- */
 class ConversionJobQueue {
-  private jobs = new Map<string, StoredJobRecord>();
-  private queue: Array<() => Promise<void>> = [];
-  private activeWorkers = 0;
-  private maxConcurrency = 2;
-  private emitter = new EventEmitter();
+  private readonly redis = createRedisConnection();
+  private readonly queue = new Queue<ConversionJobData, ConversionJobResult>(CONVERSION_QUEUE_NAME, {
+    connection: this.redis,
+    defaultJobOptions: {
+      attempts: 2,
+      backoff: { type: 'exponential', delay: 2_000 },
+      removeOnComplete: { age: JOB_TTL_MS / 1000 },
+      removeOnFail: { age: JOB_TTL_MS / 1000 },
+    },
+  });
+  private readonly queueEvents = new QueueEvents(CONVERSION_QUEUE_NAME, {
+    connection: createRedisConnection(),
+  });
+  private readonly emitter = new EventEmitter();
 
   constructor() {
     this.emitter.setMaxListeners(100);
-    const timer = setInterval(() => this.pruneExpired(), 60_000);
-    if (typeof timer.unref === 'function') timer.unref();
+    const publishUpdate = (event: { jobId: string }) => {
+      void this.emitUpdate(event.jobId).catch((error: unknown) => {
+        console.error('Failed to read conversion queue update:', error);
+      });
+    };
+    this.queueEvents.on('waiting', publishUpdate);
+    this.queueEvents.on('active', publishUpdate);
+    this.queueEvents.on('progress', publishUpdate);
+    this.queueEvents.on('completed', publishUpdate);
+    this.queueEvents.on('failed', publishUpdate);
+    this.queueEvents.on('error', (error) => {
+      console.error('Conversion queue event stream error:', error);
+    });
   }
 
-  enqueue(params: {
+  async enqueue(params: {
     operation: string;
     file?: ConvertFilePayload;
     htmlPayload?: string;
     options?: ConvertOptions;
-  }): ConversionJobSnapshot {
+  }): Promise<ConversionJobSnapshot | null> {
+    const counts = await this.queue.getJobCounts('waiting', 'active', 'delayed', 'waiting-children');
+    const outstanding = counts.waiting + counts.active + counts.delayed + counts['waiting-children'];
+    if (outstanding >= MAX_OUTSTANDING_JOBS) return null;
+
     const id = `job_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const inputBytes = params.file
       ? params.file.buffer.byteLength
       : Buffer.byteLength(params.htmlPayload || '', 'utf8');
-
-    const record: StoredJobRecord = {
-      id,
+    const data: ConversionJobData = {
       operation: params.operation,
-      stage: 'Uploading',
-      progress: 12,
-      status: 'queued',
+      file: params.file
+        ? {
+            base64: Buffer.from(params.file.buffer).toString('base64'),
+            originalname: params.file.originalname,
+          }
+        : undefined,
+      htmlPayload: params.htmlPayload,
+      options: params.options,
       inputBytes,
       createdAt: Date.now(),
     };
-    this.jobs.set(id, record);
-    this.emitUpdate(record);
 
-    const task = async () => {
-      record.status = 'processing';
-      record.stage = 'Analyzing Layout';
-      record.progress = 30;
-      this.emitUpdate(record);
-
-      try {
-        const converted = await executeServerConversion(
-          params.operation,
-          params.file,
-          params.htmlPayload,
-          params.options,
-          (stage, pct) => {
-            record.stage = stage;
-            record.progress = pct;
-            this.emitUpdate(record);
-          }
-        );
-
-        const outBuf = converted.pdfBuffer || converted.binaryBuffer;
-        if (!outBuf) {
-          throw new Error(
-            typeof converted.json?.message === 'string'
-              ? converted.json.message
-              : 'Conversion did not produce a binary file.'
-          );
-        }
-
-        record.resultBuffer = outBuf;
-        record.filename = converted.filename || 'converted-output.pdf';
-        record.mimeType = converted.mimeType || 'application/pdf';
-        record.outputBytes = outBuf.byteLength;
-        record.pageCount = converted.pageCount;
-        record.extractedText = converted.extractedText;
-        record.engineUsed = converted.engineUsed;
-        record.summary = converted.summary;
-        record.stage = 'Ready';
-        record.progress = 100;
-        record.status = 'completed';
-        this.emitUpdate(record);
-      } catch (err) {
-        record.status = 'failed';
-        record.stage = 'Failed';
-        record.error = err instanceof Error ? err.message : 'Conversion failed cleanly.';
-        this.emitUpdate(record);
-      }
-    };
-
-    this.queue.push(task);
-    void this.pump();
-    return this.toSnapshot(record);
+    const job = await this.queue.add('convert', data, {
+      jobId: id,
+      removeOnComplete: { age: JOB_TTL_MS / 1000 },
+      removeOnFail: { age: JOB_TTL_MS / 1000 },
+    });
+    return this.toSnapshot(job, 'waiting');
   }
 
-  private async pump() {
-    while (this.activeWorkers < this.maxConcurrency && this.queue.length > 0) {
-      const next = this.queue.shift();
-      if (!next) break;
-      this.activeWorkers++;
-      try {
-        await next();
-      } finally {
-        this.activeWorkers--;
-        if (this.queue.length > 0) {
-          void this.pump();
-        }
-      }
+  async getSnapshot(jobId: string): Promise<ConversionJobSnapshot | null> {
+    const job = await this.queue.getJob(jobId);
+    if (!job) return null;
+
+    const state = await job.getState();
+    const terminal = state === 'completed' || state === 'failed';
+    if (terminal && Date.now() - job.data.createdAt > JOB_TTL_MS) {
+      await job.remove();
+      return null;
     }
+
+    return this.toSnapshot(job, state);
   }
 
-  getSnapshot(jobId: string): ConversionJobSnapshot | null {
-    const record = this.jobs.get(jobId);
-    return record ? this.toSnapshot(record) : null;
-  }
-
-  consumeResultBuffer(jobId: string): {
+  async consumeResultBuffer(jobId: string): Promise<{
     buffer: Buffer;
     filename: string;
     mimeType: string;
-  } | null {
-    const record = this.jobs.get(jobId);
-    if (!record || !record.resultBuffer) return null;
+  } | null> {
+    const job = await this.queue.getJob(jobId);
+    if (!job || (await job.getState()) !== 'completed') return null;
+
+    const lock = await this.redis.set(`${RESULT_CONSUMED_PREFIX}${jobId}`, '1', 'EX', 300, 'NX');
+    if (lock !== 'OK') return null;
+
+    const result = job.returnvalue;
+    if (!result?.outputBase64) {
+      await this.redis.del(`${RESULT_CONSUMED_PREFIX}${jobId}`);
+      return null;
+    }
+
     const payload = {
-      buffer: record.resultBuffer,
-      filename: record.filename || 'output.pdf',
-      mimeType: record.mimeType || 'application/pdf',
+      buffer: Buffer.from(result.outputBase64, 'base64'),
+      filename: result.filename || 'output.pdf',
+      mimeType: result.mimeType || 'application/pdf',
     };
-    // Immediate zero-retention memory purge once streamed
-    record.resultBuffer = undefined;
+    await job.remove();
     return payload;
   }
 
-  subscribe(jobId: string, listener: (snap: ConversionJobSnapshot) => void): () => void {
+  subscribe(jobId: string, listener: (snapshot: ConversionJobSnapshot) => void): () => void {
     const channel = `job:${jobId}`;
     this.emitter.on(channel, listener);
-    return () => {
-      this.emitter.off(channel, listener);
-    };
+    return () => this.emitter.off(channel, listener);
   }
 
-  private emitUpdate(record: StoredJobRecord) {
-    this.emitter.emit(`job:${record.id}`, this.toSnapshot(record));
+  async close(): Promise<void> {
+    await Promise.all([this.queue.close(), this.queueEvents.close(), this.redis.quit()]);
   }
 
-  private toSnapshot(record: StoredJobRecord): ConversionJobSnapshot {
+  private async emitUpdate(jobId: string): Promise<void> {
+    const snapshot = await this.getSnapshot(jobId);
+    if (snapshot) this.emitter.emit(`job:${jobId}`, snapshot);
+  }
+
+  private toSnapshot(
+    job: Job<ConversionJobData, ConversionJobResult>,
+    state: string
+  ): ConversionJobSnapshot {
+    const progressData: { stage?: unknown; progress?: unknown } =
+      typeof job.progress === 'object' && job.progress !== null
+        ? (job.progress as { stage?: unknown; progress?: unknown })
+        : {};
+    const completed = state === 'completed';
+    const failed = state === 'failed';
+    const status: ConversionJobSnapshot['status'] = completed
+      ? 'completed'
+      : failed
+        ? 'failed'
+        : state === 'active'
+          ? 'processing'
+          : 'queued';
+    const result = completed ? job.returnvalue : undefined;
+    const progress = typeof progressData.progress === 'number'
+      ? progressData.progress
+      : typeof job.progress === 'number'
+        ? job.progress
+        : 0;
+
     return {
-      id: record.id,
-      operation: record.operation,
-      stage: record.stage,
-      progress: record.progress,
-      status: record.status,
-      filename: record.filename,
-      mimeType: record.mimeType,
-      inputBytes: record.inputBytes,
-      outputBytes: record.outputBytes,
-      pageCount: record.pageCount,
-      extractedText: record.extractedText,
-      engineUsed: record.engineUsed,
-      summary: record.summary,
-      error: record.error,
-      createdAt: record.createdAt,
+      id: job.id || '',
+      operation: job.data.operation,
+      stage: failed ? 'Failed' : completed ? 'Ready' : isPipelineStage(progressData.stage) ? progressData.stage : 'Uploading',
+      progress: completed ? 100 : progress,
+      status,
+      filename: result?.filename,
+      mimeType: result?.mimeType,
+      inputBytes: job.data.inputBytes,
+      outputBytes: result?.outputBytes,
+      pageCount: result?.pageCount,
+      extractedText: result?.extractedText,
+      engineUsed: result?.engineUsed,
+      summary: result?.summary,
+      error: failed ? job.failedReason || 'Conversion failed cleanly.' : undefined,
+      createdAt: job.data.createdAt,
     };
-  }
-
-  private pruneExpired() {
-    const now = Date.now();
-    for (const [id, rec] of this.jobs.entries()) {
-      if (now - rec.createdAt > JOB_TTL_MS) {
-        rec.resultBuffer = undefined;
-        this.jobs.delete(id);
-      }
-    }
   }
 }
 
