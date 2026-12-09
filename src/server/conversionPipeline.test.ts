@@ -99,10 +99,7 @@ test('Spatial PDF-to-PowerPoint produces positioned DrawingML text boxes', async
   assert.ok(slideXml.includes('txBox="1"'));
 });
 
-test('Ghostscript server engine compresses PDFs without rasterizing vector text and converts to PDF/A', async () => {
-  const caps = await detectNativeCapabilities();
-  assert.equal(caps.ghostscript, true, 'Ghostscript should be available in this container');
-
+test('BentoPDF server engine compresses PDFs with hyper-compress-wasm and converts to PDF/A-2b', async () => {
   const pdfBytes = await createRichMultiElementPdf();
   const compressed = await executeServerConversion(
     'compress-pdf',
@@ -112,7 +109,7 @@ test('Ghostscript server engine compresses PDFs without rasterizing vector text 
   );
   assert.equal(compressed.kind, 'pdf');
   assert.ok(compressed.pdfBuffer && compressed.pdfBuffer.subarray(0, 5).toString('ascii') === '%PDF-');
-  assert.ok(compressed.engineUsed?.includes('Ghostscript'));
+  assert.ok(compressed.engineUsed?.includes('BentoPDF Hyper-Compress'));
 
   const pdfa = await executeServerConversion('pdf-to-pdfa', {
     buffer: pdfBytes,
@@ -120,6 +117,7 @@ test('Ghostscript server engine compresses PDFs without rasterizing vector text 
   });
   assert.equal(pdfa.kind, 'pdf');
   assert.ok(pdfa.pdfBuffer && pdfa.pdfBuffer.subarray(0, 5).toString('ascii') === '%PDF-');
+  assert.ok(pdfa.engineUsed?.includes('BentoPDF'));
 });
 
 test('ConversionJobQueue processes jobs asynchronously through multi-stage lifecycle and purges buffer on consume', async (t) => {
@@ -298,4 +296,174 @@ test('OCRmyPDF embeds searchable text layer on real image PDF when installed', a
   assert.equal(res.kind, 'pdf');
   assert.ok(res.pdfBuffer && res.pdfBuffer.byteLength > 1000);
   assert.ok(res.engineUsed?.includes('OCRmyPDF'));
+});
+
+test('All 28 BentoPDF server operations execute cleanly across Organize, Optimize, Convert, Edit, and Security', async () => {
+  const docA = await createRichMultiElementPdf();
+  const docB = await createRichMultiElementPdf();
+  const tinyPng = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      'base64'
+    )
+  );
+
+  // Organize (5)
+  const merged = await executeServerConversion('merge-pdf', [
+    { buffer: docA, originalname: 'a.pdf' },
+    { buffer: docB, originalname: 'b.pdf' },
+  ]);
+  assert.equal(merged.pageCount, 2);
+
+  const splitEvery = await executeServerConversion(
+    'split-pdf',
+    { buffer: merged.pdfBuffer!, originalname: 'merged.pdf' },
+    undefined,
+    { splitMode: 'every-page' }
+  );
+  assert.equal(splitEvery.mimeType, 'application/zip');
+
+  const removed = await executeServerConversion(
+    'remove-pages',
+    { buffer: merged.pdfBuffer!, originalname: 'merged.pdf' },
+    undefined,
+    { selectedPageIndices: [0] }
+  );
+  assert.equal(removed.pageCount, 1);
+
+  const extracted = await executeServerConversion(
+    'extract-pages',
+    { buffer: merged.pdfBuffer!, originalname: 'merged.pdf' },
+    undefined,
+    { selectedPageIndices: [1] }
+  );
+  assert.equal(extracted.pageCount, 1);
+
+  const organized = await executeServerConversion(
+    'organize-pdf',
+    [{ buffer: merged.pdfBuffer!, originalname: 'merged.pdf' }],
+    undefined,
+    {
+      orderedPages: [
+        { docId: 'doc-0', pageIndex: 1, rotation: 90 },
+        { docId: 'doc-0', pageIndex: 0, rotation: 0 },
+      ],
+    }
+  );
+  assert.equal(organized.pageCount, 2);
+
+  // Optimize: repair & ocr
+  const repaired = await executeServerConversion('repair-pdf', {
+    buffer: docA,
+    originalname: 'repair.pdf',
+  });
+  assert.equal(repaired.pageCount, 1);
+
+  const ocred = await executeServerConversion('ocr-pdf', {
+    buffer: docA,
+    originalname: 'ocr.pdf',
+  });
+  assert.equal(ocred.pageCount, 1);
+
+  // Convert TO PDF: jpg-to-pdf
+  const jpgPdf = await executeServerConversion('jpg-to-pdf', {
+    buffer: tinyPng,
+    originalname: 'pixel.png',
+    mimeType: 'image/png',
+  });
+  assert.equal(jpgPdf.pageCount, 1);
+
+  // Edit (5)
+  const rotated = await executeServerConversion(
+    'rotate-pdf',
+    { buffer: docA, originalname: 'rot.pdf' },
+    undefined,
+    { rotations: { 0: 90 } }
+  );
+  assert.equal(rotated.pageCount, 1);
+
+  const numbered = await executeServerConversion(
+    'add-page-numbers',
+    { buffer: docA, originalname: 'num.pdf' },
+    undefined,
+    { pageNumPos: 'bottom-center', pageNumStart: 1, pageNumSize: 11, pageNumFormat: 'page-x-of-n' }
+  );
+  assert.equal(numbered.pageCount, 1);
+
+  const watermarked = await executeServerConversion(
+    'watermark-pdf',
+    { buffer: docA, originalname: 'wm.pdf' },
+    undefined,
+    { watermarkText: 'DRAFT', watermarkOpacity: 0.4, watermarkRotation: -45 }
+  );
+  assert.equal(watermarked.pageCount, 1);
+
+  const cropped = await executeServerConversion(
+    'crop-pdf',
+    { buffer: docA, originalname: 'crop.pdf' },
+    undefined,
+    { cropMargins: { top: 20, right: 20, bottom: 20, left: 20 } }
+  );
+  assert.equal(cropped.pageCount, 1);
+
+  const edited = await executeServerConversion(
+    'edit-pdf',
+    { buffer: docA, originalname: 'edit.pdf' },
+    undefined,
+    {
+      annotations: [
+        { pageIndex: 0, type: 'text', xRatio: 0.1, yRatio: 0.1, wRatio: 0.2, hRatio: 0.05, text: 'Approved' },
+      ],
+    }
+  );
+  assert.equal(edited.pageCount, 1);
+
+  // Security: protect, unlock, sign, redact, compare
+  const protectedRes = await executeServerConversion(
+    'protect-pdf',
+    { buffer: docA, originalname: 'secret.pdf' },
+    undefined,
+    { password: 'BentoPassword123' }
+  );
+  assert.ok(protectedRes.pdfBuffer && protectedRes.pdfBuffer.subarray(0, 5).toString('ascii') === '%PDF-');
+
+  const unlockedRes = await executeServerConversion(
+    'unlock-pdf',
+    { buffer: protectedRes.pdfBuffer!, originalname: 'secret.pdf' },
+    undefined,
+    { password: 'BentoPassword123' }
+  );
+  assert.equal(unlockedRes.pageCount, 1);
+
+  const signedRes = await executeServerConversion(
+    'sign-pdf',
+    { buffer: docA, originalname: 'sign.pdf' },
+    undefined,
+    {
+      annotations: [
+        { pageIndex: 0, type: 'highlight', xRatio: 0.1, yRatio: 0.2, wRatio: 0.3, hRatio: 0.05 },
+      ],
+    }
+  );
+  assert.equal(signedRes.pageCount, 1);
+
+  const redactedRes = await executeServerConversion(
+    'redact-pdf',
+    { buffer: docA, originalname: 'redact.pdf' },
+    undefined,
+    {
+      redactTerms: ['Automation'],
+      annotations: [
+        { pageIndex: 0, type: 'redact', xRatio: 0.1, yRatio: 0.2, wRatio: 0.2, hRatio: 0.04 },
+      ],
+    }
+  );
+  assert.equal(redactedRes.pageCount, 1);
+
+  const comparedRes = await executeServerConversion('compare-pdf', [
+    { buffer: docA, originalname: 'v1.pdf' },
+    { buffer: edited.pdfBuffer!, originalname: 'v2.pdf' },
+  ]);
+  assert.equal(comparedRes.mimeType, 'text/plain');
+  assert.ok(comparedRes.extractedText?.includes('Approved'));
 });

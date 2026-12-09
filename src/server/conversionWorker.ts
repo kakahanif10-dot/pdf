@@ -1,11 +1,15 @@
-import { Worker, type Job } from 'bullmq';
 import path from 'node:path';
 import { executeServerConversion, type ConvertFilePayload, type ConvertOptions, type PipelineStage } from './convertCore.ts';
-import { CONVERSION_QUEUE_NAME, type ConversionJobData, type ConversionJobResult } from './conversionQueueTypes.ts';
-import { createRedisConnection } from './redisConnection.ts';
+import type { ConversionJobData, ConversionJobResult } from './conversionQueueTypes.ts';
+
+export interface ConversionJobLike {
+  id?: string;
+  data: ConversionJobData;
+  updateProgress: (progress: { stage: PipelineStage; progress: number }) => Promise<void>;
+}
 
 export async function processConversionJob(
-  job: Job<ConversionJobData, ConversionJobResult>
+  job: ConversionJobLike
 ): Promise<ConversionJobResult> {
   const { data } = job;
   const file: ConvertFilePayload | undefined = data.file
@@ -54,10 +58,11 @@ export async function processConversionJob(
   };
 }
 
-export function createConversionWorker(): Worker<ConversionJobData, ConversionJobResult> {
-  return new Worker<ConversionJobData, ConversionJobResult>(CONVERSION_QUEUE_NAME, processConversionJob, {
-    connection: createRedisConnection(),
-    concurrency: 2,
-    stalledInterval: 30_000,
-  });
+// MOCKED — BullMQ worker replaced with no-op stub since jobs run inline in jobQueue.ts
+export function createConversionWorker() {
+  return {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    on: (_event: string, _listener: (...args: any[]) => void) => {},
+    close: async () => {},
+  };
 }

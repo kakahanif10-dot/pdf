@@ -24,15 +24,26 @@ interface JobSnapshot {
   error?: string;
 }
 
+type FileInputLike = File | { bytes: Uint8Array; name: string; mimeType?: string };
+
+function toFileObj(input: FileInputLike): File {
+  return input instanceof File
+    ? input
+    : new File([input.bytes.slice().buffer], input.name, {
+        type: input.mimeType || 'application/octet-stream',
+      });
+}
+
 /**
- * Submits a conversion task to the backend async job queue (/api/jobs/convert),
+ * Submits a conversion task to the BentoPDF backend async job queue (/api/jobs/convert),
  * subscribes to live multi-stage progress via SSE (with polling fallback),
  * and downloads the finished binary once Ready.
  */
 export async function submitServerConversionJob(
   params: {
     operation: string;
-    file?: File | { bytes: Uint8Array; name: string; mimeType?: string };
+    file?: FileInputLike;
+    files?: FileInputLike[];
     html?: string;
     options?: Record<string, string>;
   },
@@ -44,7 +55,7 @@ export async function submitServerConversionJob(
     onProgress?.(10, 'Uploading');
 
     let response: Response;
-    if (params.file) {
+    if (params.file || (params.files && params.files.length > 0)) {
       const form = new FormData();
       form.append('operation', params.operation);
       if (params.options) {
@@ -52,13 +63,14 @@ export async function submitServerConversionJob(
           if (v !== undefined) form.append(k, v);
         }
       }
-      const fileObj =
-        params.file instanceof File
-          ? params.file
-          : new File([params.file.bytes.slice().buffer], params.file.name, {
-              type: params.file.mimeType || 'application/octet-stream',
-            });
-      form.append('file', fileObj);
+      if (params.file) {
+        form.append('file', toFileObj(params.file));
+      }
+      if (params.files) {
+        for (const f of params.files) {
+          form.append('files', toFileObj(f));
+        }
+      }
       response = await fetch('/api/jobs/convert', { method: 'POST', body: form });
     } else {
       response = await fetch('/api/jobs/convert', {
@@ -163,7 +175,6 @@ async function waitForJobCompletion(
     if (sseResult) return sseResult;
   }
 
-  // Fallback polling loop
   for (let attempt = 0; attempt < 180; attempt++) {
     await new Promise((r) => setTimeout(r, 400));
     const resp = await fetch(statusUrl);

@@ -1,6 +1,9 @@
 import express from 'express';
 import multer from 'multer';
-import { executeServerConversion } from '../../src/server/convertCore';
+import {
+  executeServerConversion,
+  parseConvertRequestOptions,
+} from '../../src/server/convertCore';
 
 const app = express();
 const upload = multer({
@@ -30,31 +33,46 @@ app.use((req, res, next) => {
   jsonParser(req, res, next);
 });
 
-app.post('*', upload.single('file'), async (req, res) => {
+app.post('*', upload.any(), async (req, res) => {
   const queryOp = Array.isArray(req.query?.operation) ? req.query.operation[0] : req.query?.operation;
   const pathTail = req.path.split('/').filter(Boolean).pop() || '';
   const operation = String(queryOp || (pathTail !== 'convert' ? pathTail : '') || '');
-  const file = req.file;
+  const uploadedFiles = Array.isArray(req.files)
+    ? req.files
+    : req.file
+      ? [req.file]
+      : [];
   const htmlPayload = req.body && typeof req.body === 'object' && 'html' in req.body
     ? String((req.body as { html?: unknown }).html || '')
     : '';
 
-  if (!file && !htmlPayload) {
+  if (uploadedFiles.length === 0 && !htmlPayload) {
     res.status(400).json({ error: 'No file or HTML payload supplied for conversion.' });
     return;
   }
 
   try {
+    const filePayloads = uploadedFiles.map((f) => ({
+      buffer: new Uint8Array(f.buffer),
+      originalname: f.originalname,
+      mimeType: f.mimetype,
+    }));
+    const options = parseConvertRequestOptions(req.body as Record<string, unknown>);
     const converted = await executeServerConversion(
       operation,
-      file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
-      htmlPayload || undefined
+      filePayloads.length > 0 ? filePayloads : undefined,
+      htmlPayload || undefined,
+      options
     );
-    if (converted.kind === 'pdf' && converted.pdfBuffer && converted.filename) {
-      res.setHeader('Content-Type', 'application/pdf');
+    const outBuf = converted.pdfBuffer || converted.binaryBuffer;
+    if ((converted.kind === 'pdf' || converted.kind === 'binary') && outBuf && converted.filename) {
+      res.setHeader('Content-Type', converted.mimeType || 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${converted.filename}"`);
       res.setHeader('X-GiantPDF-Retention', '0s-memory-purged');
-      res.send(converted.pdfBuffer);
+      if (converted.engineUsed) {
+        res.setHeader('X-GiantPDF-Engine', converted.engineUsed);
+      }
+      res.send(outBuf);
       return;
     }
     res.json(converted.json);

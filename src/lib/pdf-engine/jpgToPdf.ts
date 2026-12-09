@@ -15,7 +15,7 @@ export interface RawImageInput {
 }
 
 /**
- * Pure pdf-lib engine for JPG & PNG byte arrays (works in both browser and Node tests).
+ * BentoPDF JPG/PNG/TIFF/WEBP -> PDF engine working in both browser and Node tests.
  */
 export async function imagesBytesToPdf(
   inputs: RawImageInput[],
@@ -52,22 +52,49 @@ export async function imagesBytesToPdf(
     onProgress?.(Math.round(((i + 1) / inputs.length) * 100));
   }
 
-  out.setProducer('GiantPDF Image Converter');
-  out.setCreator('GiantPDF');
-  const bytes = await out.save({ useObjectStreams: true });
+  out.setProducer('BentoPDF Image-to-PDF Engine');
+  out.setCreator('BentoPDF');
+  const bytes = new Uint8Array(await out.save({ useObjectStreams: true }));
   return { bytes, pageCount: out.getPageCount(), inputBytes };
 }
 
 async function normalizeImageFile(file: File): Promise<RawImageInput> {
   const raw = new Uint8Array(await file.arrayBuffer());
+  const lower = file.name.toLowerCase();
   if (
     file.type === 'image/png' ||
-    file.name.toLowerCase().endsWith('.png') ||
+    lower.endsWith('.png') ||
     file.type === 'image/jpeg' ||
     file.type === 'image/jpg' ||
-    /\.(jpe?g)$/i.test(file.name)
+    /\.(jpe?g)$/i.test(lower)
   ) {
     return { name: file.name, mimeType: file.type, bytes: raw };
+  }
+
+  // TIFF decoding via BentoPDF UTIF engine
+  if (lower.endsWith('.tif') || lower.endsWith('.tiff') || file.type === 'image/tiff') {
+    const UTIF = await import('utif');
+    const ifds = UTIF.decode(raw.buffer);
+    if (ifds.length > 0) {
+      UTIF.decodeImage(raw.buffer, ifds[0]);
+      const rgba = UTIF.toRGBA8(ifds[0]);
+      const canvas = document.createElement('canvas');
+      canvas.width = ifds[0].width;
+      canvas.height = ifds[0].height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const imgData = new ImageData(new Uint8ClampedArray(rgba), ifds[0].width, ifds[0].height);
+        ctx.putImageData(imgData, 0, 0);
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('TIFF conversion failed.'))), 'image/png')
+        );
+        return {
+          name: `${file.name}.png`,
+          mimeType: 'image/png',
+          bytes: new Uint8Array(await blob.arrayBuffer()),
+        };
+      }
+    }
   }
 
   // Decode WEBP/BMP/GIF via browser canvas into PNG bytes
@@ -110,6 +137,7 @@ export async function imagesToPdf(
     inputBytes,
     outputBytes: bytes.byteLength,
     pageCount,
-    summary: `Converted ${files.length} image(s) into a ${pageCount}-page PDF.`,
+    engineUsed: 'BentoPDF Image-to-PDF Engine',
+    summary: `Converted ${files.length} image(s) into a ${pageCount}-page PDF via BentoPDF Engine.`,
   };
 }

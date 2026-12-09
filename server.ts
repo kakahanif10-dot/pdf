@@ -8,10 +8,14 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { buildSsrHeadMarkup } from './src/utils/seo.ts';
 import { PDF_TOOLS } from './src/data/tools.ts';
-import { executeServerConversion, SERVER_CONVERT_OPERATIONS } from './src/server/convertCore.ts';
+import {
+  executeServerConversion,
+  parseConvertRequestOptions,
+  SERVER_CONVERT_OPERATIONS,
+} from './src/server/convertCore.ts';
 import { detectNativeCapabilities } from './src/server/capabilities.ts';
 import { conversionJobQueue, type ConversionJobSnapshot } from './src/server/jobQueue.ts';
-import { CompressionLevel, validateContactInput } from './src/lib/pdfUtils.ts';
+import { validateContactInput } from './src/lib/pdfUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -87,32 +91,39 @@ async function createServer() {
   });
 
   // Asynchronous job queue API for long-running high-fidelity document pipelines
-  app.post('/api/jobs/convert', upload.single('file'), async (req, res) => {
+  app.post('/api/jobs/convert', upload.any(), async (req, res) => {
     const operation = String(req.body?.operation || req.query?.operation || '');
-    const file = req.file;
+    const uploadedFiles = Array.isArray(req.files)
+      ? req.files
+      : req.file
+        ? [req.file]
+        : [];
     const htmlPayload = req.body?.html ? String(req.body.html) : undefined;
 
     if (!operation || !SERVER_CONVERT_OPERATIONS.has(operation)) {
       res.status(400).json({ error: 'Missing or unsupported conversion operation.' });
       return;
     }
-    if (!file && !htmlPayload) {
+    if (uploadedFiles.length === 0 && !htmlPayload) {
       res.status(400).json({ error: 'No file or HTML payload supplied for conversion.' });
       return;
     }
 
-    const compressionLevel = req.body?.compressionLevel as CompressionLevel | undefined;
-    const ocrLanguage = req.body?.ocrLanguage ? String(req.body.ocrLanguage) : undefined;
-    const password = req.body?.password ? String(req.body.password) : undefined;
-    const dpi = req.body?.dpi ? Number(req.body.dpi) : undefined;
+    const filePayloads = uploadedFiles.map((f) => ({
+      buffer: new Uint8Array(f.buffer),
+      originalname: f.originalname,
+      mimeType: f.mimetype,
+    }));
+    const options = parseConvertRequestOptions(req.body as Record<string, unknown>);
 
     let job: Awaited<ReturnType<typeof conversionJobQueue.enqueue>>;
     try {
       job = await conversionJobQueue.enqueue({
         operation,
-        file: file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
+        file: filePayloads[0],
+        files: filePayloads,
         htmlPayload,
-        options: { compressionLevel, ocrLanguage, password, dpi },
+        options,
       });
     } catch {
       res.status(503).json({ ok: false, error: 'Conversion queue is temporarily unavailable.' });
@@ -218,26 +229,31 @@ async function createServer() {
   });
 
   // Direct synchronous conversion endpoint (backward-compatible)
-  app.post('/api/convert/:operation', upload.single('file'), async (req, res) => {
+  app.post('/api/convert/:operation', upload.any(), async (req, res) => {
     const operation = String(req.params.operation || '');
-    const file = req.file;
+    const uploadedFiles = Array.isArray(req.files)
+      ? req.files
+      : req.file
+        ? [req.file]
+        : [];
 
-    if (!file && !req.body?.html) {
+    if (uploadedFiles.length === 0 && !req.body?.html) {
       res.status(400).json({ error: 'No file or HTML payload supplied for conversion.' });
       return;
     }
 
     try {
+      const filePayloads = uploadedFiles.map((f) => ({
+        buffer: new Uint8Array(f.buffer),
+        originalname: f.originalname,
+        mimeType: f.mimetype,
+      }));
+      const options = parseConvertRequestOptions(req.body as Record<string, unknown>);
       const converted = await executeServerConversion(
         operation,
-        file ? { buffer: new Uint8Array(file.buffer), originalname: file.originalname } : undefined,
+        filePayloads.length > 0 ? filePayloads : undefined,
         req.body?.html ? String(req.body.html) : undefined,
-        {
-          compressionLevel: req.body?.compressionLevel as CompressionLevel | undefined,
-          ocrLanguage: req.body?.ocrLanguage ? String(req.body.ocrLanguage) : undefined,
-          password: req.body?.password ? String(req.body.password) : undefined,
-          dpi: req.body?.dpi ? Number(req.body.dpi) : undefined,
-        }
+        options
       );
       const outBuf = converted.pdfBuffer || converted.binaryBuffer;
       if ((converted.kind === 'pdf' || converted.kind === 'binary') && outBuf && converted.filename) {
