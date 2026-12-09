@@ -28,6 +28,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       JOBS_DIR: /jobs
+      CONVERSION_ALLOWED_ORIGINS: ${CONVERSION_ALLOWED_ORIGINS:-}
     depends_on:
       init-storage: {condition: service_completed_successfully}
       redis: {condition: service_healthy}

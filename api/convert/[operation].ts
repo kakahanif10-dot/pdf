@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import { executeServerConversion } from '../../src/server/convertCore';
+import { ConversionUnavailableError, executeServerConversion } from '../../src/server/convertCore';
 
 const app = express();
 const upload = multer({
@@ -59,8 +59,8 @@ app.post('*', upload.single('file'), async (req, res) => {
     }
     res.json(converted.json);
   } catch (err) {
-    res.status(500).json({
-      error: err instanceof Error ? err.message : 'Conversion failed cleanly.',
+    res.status(err instanceof ConversionUnavailableError ? 503 : 500).json({
+      error: err instanceof ConversionUnavailableError ? err.message : 'Conversion failed.',
     });
   }
 });

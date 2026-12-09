@@ -76,7 +76,7 @@ export function AboutPage() {
           <div className="text-xs font-mono font-semibold text-[#E5322D]">01. Client-Side Engineering</div>
           <h2 className="font-display text-xl font-bold text-[#33333B]">Browser-First WebAssembly Pipeline</h2>
           <p className="text-sm text-neutral-600 leading-relaxed">
-            By pairing <strong className="text-[#33333B]">pdf-lib</strong> binary stream assembly, Mozilla <strong className="text-[#33333B]">PDF.js</strong> canvas rasterization, JSZip packaging, and <strong className="text-[#33333B]">Tesseract.js</strong> WebAssembly OCR, GiantPDF executes over twenty core operations strictly inside your browser sandbox. Legal briefs, medical records, and tax filings remain under your custody from start to finish.
+            Many editing and organizing tools use pdf-lib, PDF.js, and JSZip in your browser. Compression, OCR, and selected document conversions require a server-side worker and upload the document for temporary processing.
           </p>
         </article>
 
@@ -172,7 +172,7 @@ export function PrivacyPolicyPage() {
         <h2 className="font-display text-sm font-bold text-[#33333B] mb-3">Quick Navigation</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm text-[#E5322D]">
           <a href="#local-processing" className="hover:underline">1. Local Browser Sandbox Processing</a>
-          <a href="#server-deletion" className="hover:underline">2. Automatic 1-Hour Server Deletion</a>
+          <a href="#server-deletion" className="hover:underline">2. Temporary Server Processing</a>
           <a href="#data-collected" className="hover:underline">3. Data We Collect &amp; Zero-Inspection Policy</a>
           <a href="#cookies-advertising" className="hover:underline">4. Cookies &amp; Advertising Transparency</a>
           <a href="#gdpr-ccpa-rights" className="hover:underline">5. GDPR, UK GDPR &amp; CCPA Rights</a>
@@ -185,7 +185,7 @@ export function PrivacyPolicyPage() {
         <section id="local-processing" className="space-y-2.5 scroll-mt-24">
           <h2 className="font-display text-lg font-bold text-[#33333B]">1. Local Browser Sandbox Processing</h2>
           <p>
-            The majority of GiantPDF utilities—including <Link to="/merge-pdf" className="text-[#E5322D] underline">Merge PDF</Link>, <Link to="/split-pdf" className="text-[#E5322D] underline">Split PDF</Link>, Remove Pages, Extract Pages, Organize PDF, <Link to="/compress-pdf" className="text-[#E5322D] underline">Compress PDF</Link>, <Link to="/rotate-pdf" className="text-[#E5322D] underline">Rotate PDF</Link>, <Link to="/jpg-to-pdf" className="text-[#E5322D] underline">JPG to PDF</Link>, Watermark PDF, Page Numbers, Crop, Edit, Sign, Redact, Compare, and OCR—run locally inside your browser using JavaScript and WebAssembly.
+            Many GiantPDF utilities—including Merge PDF, Split PDF, Rotate PDF, JPG to PDF, Watermark PDF, Page Numbers, Crop, Edit, Sign, Redact, and Compare—run locally in your browser. Compression, OCR, PDF to Word, PDF to Excel, and Office to PDF upload files to a conversion worker.
           </p>
           <p>
             When using client-side tools, your PDF and image files remain strictly inside your device’s volatile memory and are never transmitted over the internet to GiantPDF servers.
@@ -193,12 +193,12 @@ export function PrivacyPolicyPage() {
         </section>
 
         <section id="server-deletion" className="space-y-2.5 scroll-mt-24">
-          <h2 className="font-display text-lg font-bold text-[#33333B]">2. Automatic 1-Hour Server Deletion &amp; Encryption</h2>
+          <h2 className="font-display text-lg font-bold text-[#33333B]">2. Temporary Server Processing</h2>
           <p>
-            For specialized document conversion endpoints (such as optional Word, Excel, PowerPoint, or HTML rendering via <code className="font-mono text-xs bg-neutral-100 px-1.5 py-0.5 rounded">/api/convert</code>), payloads travel over HTTPS protected by TLS 1.3 transport encryption.
+            Selected conversions, compression, and OCR require uploading your document to the configured conversion worker over HTTPS.
           </p>
           <p>
-            Uploaded buffers are processed exclusively in volatile container memory, streamed back to your browser, and purged immediately upon completion or within a strict ceiling of <strong className="text-[#33333B]">60 minutes</strong>. We do not maintain archival backups of converted user documents.
+            The worker stores documents temporarily on its server. It attempts to remove inputs after processing and periodically cleans remaining job files after approximately two hours while the service is running. Deployment storage and backup policies also affect retention.
           </p>
         </section>
 

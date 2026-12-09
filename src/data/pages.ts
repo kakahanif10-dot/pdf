@@ -77,13 +77,13 @@ export const BLOG_ARTICLES: BlogArticle[] = [
         heading: 'Eliminating Unnecessary Cloud Transfers',
         paragraphs: [
           'Legacy online PDF converters upload every document to remote queues before returning a link. For compliance officers bound by GDPR, HIPAA, or NDA obligations, uploading raw client contracts introduces needless risk.',
-          'GiantPDF flips the default: merging, splitting, rotating, watermarking, redacting, signing, and OCR execute directly inside your browser sandbox.',
+          'Merging, splitting, rotating, watermarking, redacting, and signing run in your browser; OCR and selected conversions upload files to a conversion worker.',
         ],
       },
       {
-        heading: 'Automatic 1-Hour Purge on Server Conversions',
+        heading: 'Temporary Storage for Server Conversions',
         paragraphs: [
-          'When specialized server-side Office rendering is used, files travel exclusively over TLS 1.3 and expire automatically within 60 minutes with zero manual retention.',
+          'Server-side processing temporarily stores files on the conversion worker. The worker attempts to remove inputs after processing and periodically cleans up remaining job files while running.',
         ],
       },
     ],
@@ -141,7 +141,7 @@ export const PRICING_TIERS: PricingTier[] = [
     highlighted: false,
     limits: [
       { label: 'Core 28 PDF tools', value: 'Included' },
-      { label: 'Client-side browser privacy', value: '100% Local' },
+      { label: 'Processing', value: 'Browser & server' },
       { label: 'Files per batch', value: 'Up to 5 files' },
       { label: 'Max file size', value: '50 MB per file' },
       { label: 'OCR recognition', value: 'Up to 10 pages / job' },
@@ -190,11 +190,11 @@ export const PRICING_TIERS: PricingTier[] = [
 
 export const PRICING_COMPARISON_ROWS = [
   { feature: 'All 28 Organize, Convert & Edit Tools', free: 'Included', pro: 'Included', enterprise: 'Included' },
-  { feature: 'Client-Side Browser Processing', free: '100% Local', pro: '100% Local', enterprise: 'Local + Private VPC' },
+  { feature: 'Document Processing', free: 'Browser & server', pro: 'Browser & server', enterprise: 'Browser & server' },
   { feature: 'Files per Batch Operation', free: '5 files', pro: 'Unlimited', enterprise: 'Unlimited' },
   { feature: 'Maximum File Size', free: '50 MB', pro: '2 GB', enterprise: '5 GB' },
   { feature: 'Tesseract OCR Page Limit', free: '10 pages / job', pro: 'Unlimited', enterprise: 'Unlimited + Priority' },
-  { feature: 'Server-Side Office & HTML Retention', free: 'Purged <= 1 hr', pro: 'Purged immediately', enterprise: 'Zero-retention BAA' },
+  { feature: 'Server-Side Conversion Retention', free: 'Temporary storage', pro: 'Temporary storage', enterprise: 'Temporary storage' },
   { feature: 'Forced Watermarks or Trial Stamps', free: 'Never added', pro: 'Never added', enterprise: 'Never added' },
   { feature: 'REST API & Gotenberg Worker Access', free: 'Web UI only', pro: '2,500 calls / mo', enterprise: '100,000+ calls / mo' },
   { feature: 'Support Response SLA', free: '< 24 hours', pro: '< 4 business hours', enterprise: '1 hr Dedicated' },
@@ -204,7 +204,7 @@ export const PRICING_FAQS: StaticFaqItem[] = [
   {
     question: 'Do I need to create an account or enter a credit card for GiantPDF Free?',
     answer:
-      'No. All 28 core PDF utilities work immediately in your browser without registration, subscriptions, or watermarks on your exported documents.',
+      'Many tools run in your browser; compression, OCR, and selected conversions require an available conversion worker.',
   },
   {
     question: 'Can I switch between Monthly and Annual Pro billing or cancel anytime?',
@@ -214,7 +214,7 @@ export const PRICING_FAQS: StaticFaqItem[] = [
   {
     question: 'Does GiantPDF Pro change how document privacy works?',
     answer:
-      'Client-side tools continue executing 100% in your local browser memory. For heavy Office-to-PDF or bulk API jobs on Pro and Enterprise, payloads run on isolated volatile workers with immediate post-download purging.',
+      'Many editing tools run locally. Compression, OCR, and selected conversions upload files to the conversion worker for temporary processing.',
   },
   {
     question: 'How does Enterprise API and Gotenberg worker licensing work?',
@@ -225,14 +225,14 @@ export const PRICING_FAQS: StaticFaqItem[] = [
 
 export const PRIVACY_FAQS: StaticFaqItem[] = [
   {
-    question: 'Are my PDFs uploaded to GiantPDF servers when I use Merge, Split, Compress, or Rotate?',
+    question: 'Which tools upload PDFs to a server?',
     answer:
-      'No. Core tools built with pdf-lib and pdfjs-dist process every byte strictly inside your browser memory. Your documents never touch external storage.',
+      'Compression, OCR, PDF to Word, PDF to Excel, and Office to PDF use a conversion worker. Merge, Split, and Rotate run in your browser.',
   },
   {
     question: 'How long are files kept when using server-side Office or HTML conversion endpoints?',
     answer:
-      'Temporary payloads sent to /api/convert endpoints are encrypted via TLS 1.3, processed in volatile RAM buffers, and purged immediately upon response or within a strict maximum of 60 minutes.',
+      'The conversion worker temporarily stores files on its server and attempts to remove them after processing or during periodic cleanup while running.',
   },
   {
     question: 'Does GiantPDF train AI models or scan document contents for advertising?',

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { buildSsrHeadMarkup } from './src/utils/seo.ts';
 import { PDF_TOOLS } from './src/data/tools.ts';
-import { executeServerConversion } from './src/server/convertCore.ts';
+import { ConversionUnavailableError, executeServerConversion } from './src/server/convertCore.ts';
 import { validateContactInput } from './src/lib/pdfUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -103,8 +103,8 @@ async function createServer() {
       }
       res.json(converted.json);
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Conversion failed cleanly.',
+      res.status(err instanceof ConversionUnavailableError ? 503 : 500).json({
+        error: err instanceof ConversionUnavailableError ? err.message : 'Conversion failed.',
       });
     }
   });

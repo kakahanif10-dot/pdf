@@ -61,9 +61,7 @@ test('Vercel contact endpoint validates input and returns ticketId', async () =>
   assert.ok(String(parsed.ticketId).startsWith('GP-'));
 });
 
-test('Shared server conversion helper builds valid PDF bytes for HTML, Word, Excel, and PowerPoint', async () => {
-  const { buildDocxFromPages, buildXlsxFromPages, buildPptxFromPages } = await import('../lib/officeBuilders');
-  const pages = [{ pageNumber: 1, lines: ['Col A | Col B', 'Val 1 | Val 2'] }];
+test('Legacy HTML conversion remains available and Office fallback fails closed', async () => {
 
   const htmlRes = await executeServerConversion(
     'html-to-pdf',
@@ -74,25 +72,8 @@ test('Shared server conversion helper builds valid PDF bytes for HTML, Word, Exc
   assert.ok(htmlRes.pdfBuffer && htmlRes.pdfBuffer.byteLength > 200);
   assert.equal(htmlRes.pdfBuffer.subarray(0, 5).toString('ascii'), '%PDF-');
 
-  const docxRes = await executeServerConversion('word-to-pdf', {
-    buffer: await buildDocxFromPages(pages, 'Test Doc'),
-    originalname: 'test.docx',
-  });
-  assert.equal(docxRes.kind, 'pdf');
-  assert.equal(docxRes.pdfBuffer?.subarray(0, 5).toString('ascii'), '%PDF-');
-
-  const xlsxRes = await executeServerConversion('excel-to-pdf', {
-    buffer: await buildXlsxFromPages(pages),
-    originalname: 'sheet.xlsx',
-  });
-  assert.equal(xlsxRes.kind, 'pdf');
-  assert.equal(xlsxRes.pdfBuffer?.subarray(0, 5).toString('ascii'), '%PDF-');
-
-  const pptxRes = await executeServerConversion('powerpoint-to-pdf', {
-    buffer: await buildPptxFromPages(pages, 'Deck'),
-    originalname: 'deck.pptx',
-  });
-  assert.equal(pptxRes.kind, 'pdf');
-  assert.equal(pptxRes.pdfBuffer?.subarray(0, 5).toString('ascii'), '%PDF-');
+  for (const operation of ['word-to-pdf', 'excel-to-pdf', 'powerpoint-to-pdf', 'unknown']) {
+    await assert.rejects(executeServerConversion(operation, { buffer: new Uint8Array([1]), originalname: 'test' }), /requires the configured document worker/);
+  }
 });
 

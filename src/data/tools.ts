@@ -284,11 +284,11 @@ const RAW_SEEDS: RawToolSeed[] = [
     customFaqs: [
       {
         question: 'Which PDF compression level should I choose?',
-        answer: 'Recommended Compression (130 DPI) delivers the best balance for everyday business documents. Choose Extreme for strict email upload limits or Less for print-ready clarity.',
+        answer: 'Recommended balances size and quality. Extreme prioritizes smaller files; Less prioritizes image quality. Results vary by document.',
       },
       {
         question: 'How much smaller will my PDF become?',
-        answer: 'Image-heavy scans typically shrink by 50% to 80%, while compact text-only PDFs are rebuilt with object streams for lean structure.',
+        answer: 'The result depends on the original PDF and selected preset. Some files may not become smaller.',
       },
       {
         question: 'Does GiantPDF show exact before-and-after file sizes?',
@@ -300,7 +300,7 @@ const RAW_SEEDS: RawToolSeed[] = [
       },
       {
         question: 'Are my files kept private during compression?',
-        answer: 'Yes. Compression runs locally inside your browser using canvas resampling and pdf-lib object stream packing.',
+        answer: 'Compression uploads the PDF to the conversion worker. Temporary files are cleaned up by the worker when it is running.',
       },
     ],
     relatedSlugs: ['merge-pdf', 'repair-pdf', 'ocr-pdf', 'pdf-to-jpg', 'jpg-to-pdf', 'pdf-to-pdfa'],
@@ -353,22 +353,22 @@ const RAW_SEEDS: RawToolSeed[] = [
     accept: '.pdf,application/pdf',
     multiple: false,
     h1: 'OCR PDF Online – Convert Scanned PDFs to Searchable Text',
-    heroLead: 'Run browser-based optical character recognition to turn flat scans into searchable, copyable PDFs.',
+    heroLead: 'Use server-based optical character recognition to turn scanned documents into searchable PDFs.',
     actionLabel: 'Run OCR on PDF',
     step2: 'Choose the primary document language and let Tesseract OCR analyze each scanned page.',
-    step3: 'Download your searchable PDF with an embedded text layer and copy extracted text directly.',
+    step3: 'Download your searchable PDF with an embedded text layer.',
     customFaqs: [
       {
-        question: 'How does GiantPDF OCR work without uploading my scans?',
-        answer: 'GiantPDF runs Tesseract.js WebAssembly directly inside your browser, recognizing characters locally on your CPU.',
+        question: 'How does GiantPDF OCR process my scans?',
+        answer: 'The PDF is uploaded to the conversion worker, where OCRmyPDF and Tesseract add a searchable text layer.',
       },
       {
         question: 'Which languages are supported for OCR PDF?',
-        answer: 'You can select English, Spanish, French, German, Portuguese, or Italian prior to running optical recognition.',
+        answer: 'You can select English, Spanish, French, German, Portuguese, Italian, or Indonesian.',
       },
       {
         question: 'Can I copy and search text in the output PDF?',
-        answer: 'Yes. Recognized lines are embedded as an invisible searchable text layer aligned to each page, and also displayed for instant copy-paste.',
+        answer: 'OCR adds a searchable text layer to scanned pages. Recognition accuracy depends on the document quality and selected language.',
       },
       {
         question: 'Does OCR work on multi-page scanned contracts?',
@@ -424,11 +424,11 @@ const RAW_SEEDS: RawToolSeed[] = [
   {
     slug: 'word-to-pdf',
     name: 'WORD to PDF',
-    shortDesc: 'Convert DOC and DOCX documents into universal PDFs.',
+    shortDesc: 'Convert DOCX documents into PDF files.',
     category: 'Convert TO PDF',
     accent: 'royal',
     iconName: 'FileText',
-    accept: '.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     multiple: false,
     h1: 'Word to PDF Converter – Turn DOCX into Clean PDF',
     heroLead: 'Convert Microsoft Word DOCX documents into reliable, universally readable PDF files.',
@@ -438,7 +438,7 @@ const RAW_SEEDS: RawToolSeed[] = [
     customFaqs: [
       {
         question: 'Does Word to PDF support modern .docx files?',
-        answer: 'Yes. GiantPDF parses OOXML .docx paragraphs cleanly and also exposes a dedicated /api/convert/word-to-pdf worker endpoint for enterprise LibreOffice pipelines.',
+        answer: 'The conversion worker accepts .docx files and uses LibreOffice to create a PDF. Results should be reviewed for formatting changes.',
       },
       {
         question: 'Why convert Word files to PDF before sending?',
@@ -446,7 +446,7 @@ const RAW_SEEDS: RawToolSeed[] = [
       },
       {
         question: 'Are my Word documents stored after conversion?',
-        answer: 'No. Temporary conversion buffers are cleared immediately after your response completes.',
+        answer: 'The document is temporarily stored on the conversion server. The worker attempts to remove inputs after processing and cleans up remaining job files periodically.',
       },
       {
         question: 'Can I merge the converted PDF with other PDFs right away?',
@@ -462,21 +462,21 @@ const RAW_SEEDS: RawToolSeed[] = [
   {
     slug: 'powerpoint-to-pdf',
     name: 'POWERPOINT to PDF',
-    shortDesc: 'Convert PPT and PPTX slide decks to crisp PDF handouts.',
+    shortDesc: 'Convert PPTX slide decks to PDF handouts.',
     category: 'Convert TO PDF',
     accent: 'coral',
     iconName: 'Presentation',
-    accept: '.ppt,.pptx,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation',
     multiple: false,
     h1: 'PowerPoint to PDF Converter – PPTX Slides to PDF',
     heroLead: 'Turn PowerPoint presentations into lightweight, shareable PDF slide handouts.',
     actionLabel: 'Convert PowerPoint to PDF',
-    step2: 'Confirm your uploaded PPT/PPTX deck in the workspace queue.',
+    step2: 'Confirm your uploaded PPTX deck in the workspace queue.',
     step3: 'Click Convert PowerPoint to PDF to generate a portable PDF copy of your slides.',
     customFaqs: [
       {
         question: 'Does PowerPoint to PDF support .pptx slide decks?',
-        answer: 'Yes. GiantPDF extracts slide text and structure from .pptx OOXML archives and supports Gotenberg/LibreOffice server rendering.',
+        answer: 'The conversion worker accepts .pptx files and uses LibreOffice to create a PDF. Review the output for formatting changes.',
       },
       {
         question: 'Why share a presentation as PDF instead of PPTX?',
@@ -500,21 +500,21 @@ const RAW_SEEDS: RawToolSeed[] = [
   {
     slug: 'excel-to-pdf',
     name: 'EXCEL to PDF',
-    shortDesc: 'Convert XLS, XLSX, and CSV spreadsheets to PDF tables.',
+    shortDesc: 'Convert XLSX spreadsheets to PDF.',
     category: 'Convert TO PDF',
     accent: 'royal',
     iconName: 'Table',
-    accept: '.xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv',
+    accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     multiple: false,
     h1: 'Excel to PDF Converter – Spreadsheets to Clean PDF',
-    heroLead: 'Transform XLSX workbooks and CSV financial sheets into locked, print-ready PDF tables.',
+    heroLead: 'Convert XLSX workbooks to shareable PDF documents.',
     actionLabel: 'Convert Excel to PDF',
     step2: 'Verify your uploaded spreadsheet file and table parsing readiness.',
     step3: 'Click Convert Excel to PDF to download your neatly paginated PDF.',
     customFaqs: [
       {
         question: 'Which spreadsheet formats work with Excel to PDF?',
-        answer: 'GiantPDF supports .xlsx, .xls, and .csv files for instant PDF conversion.',
+        answer: 'The conversion worker supports .xlsx workbooks. Older .xls and .csv files are not currently supported.',
       },
       {
         question: 'Why convert spreadsheets to PDF before sharing?',
@@ -530,7 +530,7 @@ const RAW_SEEDS: RawToolSeed[] = [
       },
       {
         question: 'Are financial spreadsheets transmitted safely?',
-        answer: 'Yes. Client-side OOXML parsing keeps data local, and server worker routes operate over encrypted TLS with zero retention.',
+        answer: 'The workbook is uploaded to the configured conversion worker and temporarily stored for processing.',
       },
     ],
     relatedSlugs: ['pdf-to-excel', 'word-to-pdf', 'powerpoint-to-pdf', 'add-page-numbers', 'protect-pdf', 'merge-pdf'],
@@ -625,12 +625,12 @@ const RAW_SEEDS: RawToolSeed[] = [
     h1: 'PDF to Word Converter – Free Editable DOCX Export',
     heroLead: 'Extract paragraphs and structure from any PDF into an authentic, editable .docx Word file.',
     actionLabel: 'Convert PDF to Word',
-    step2: 'GiantPDF parses text coordinates across every page to reconstruct readable lines and sections.',
+    step2: 'The worker analyzes the PDF layout and attempts to reconstruct an editable document.',
     step3: 'Click Convert PDF to Word to download a genuine OOXML .docx document.',
     customFaqs: [
       {
         question: 'Does GiantPDF generate a real .docx Word file?',
-        answer: 'Yes. GiantPDF builds a valid OpenXML .docx archive containing your extracted page headings and paragraphs ready for Microsoft Word or Google Docs.',
+        answer: 'The conversion worker produces a .docx document. Layout and editing quality depend on the input, so review the result.',
       },
       {
         question: 'What if my PDF is a flat scanned image?',
@@ -638,15 +638,15 @@ const RAW_SEEDS: RawToolSeed[] = [
       },
       {
         question: 'Are multi-page PDFs preserved in order?',
-        answer: 'Yes. Each PDF page is clearly sectioned in sequence inside the generated Word document.',
+        answer: 'The worker processes pages in order, but pagination and layout can change in Word. Review the downloaded document.',
       },
       {
         question: 'Can I preview extracted text before opening Word?',
-        answer: 'Yes. The result panel displays an instant text preview alongside the .docx download button.',
+        answer: 'The converted document can be reviewed after downloading it in a compatible Word editor.',
       },
       {
         question: 'Is PDF to Word private?',
-        answer: 'Yes. Text extraction and OOXML packaging execute entirely in your browser.',
+        answer: 'The PDF is uploaded to a conversion worker and temporarily stored for processing.',
       },
     ],
     relatedSlugs: ['word-to-pdf', 'ocr-pdf', 'pdf-to-excel', 'pdf-to-powerpoint', 'compare-pdf', 'edit-pdf'],
@@ -710,11 +710,11 @@ const RAW_SEEDS: RawToolSeed[] = [
       },
       {
         question: 'How are table columns separated from PDF text?',
-        answer: 'Line items separated by spacing, pipes, or tabs are split across spreadsheet columns with page numbers tracked in Column A.',
+        answer: 'The worker detects tables on each page and exports them to worksheets. Check the extracted cells for accuracy.',
       },
       {
         question: 'Can I extract data from multi-page bank or invoice PDFs?',
-        answer: 'Yes. All pages are parsed sequentially into one unified worksheet.',
+        answer: 'Tables found across pages are exported to separate worksheets. Review the output for missed or misidentified tables.',
       },
       {
         question: 'What if my PDF invoice is a scanned image?',
@@ -722,7 +722,7 @@ const RAW_SEEDS: RawToolSeed[] = [
       },
       {
         question: 'Is sensitive financial data uploaded to third parties?',
-        answer: 'No. Extraction happens locally inside your browser session.',
+        answer: 'The PDF is uploaded to a conversion worker and temporarily stored for processing.',
       },
     ],
     relatedSlugs: ['excel-to-pdf', 'pdf-to-word', 'ocr-pdf', 'extract-pages', 'compare-pdf', 'protect-pdf'],
@@ -1163,7 +1163,7 @@ const DEFAULT_FEATURES: [
   },
   {
     title: 'Privacy-First Architecture',
-    description: 'Files process directly inside your browser whenever possible; server conversion routes purge buffers immediately.',
+    description: 'Many tools run in your browser. Selected conversions, compression, and OCR temporarily upload files to a server.',
   },
   {
     title: 'Works on Every Device',

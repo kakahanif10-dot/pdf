@@ -20,10 +20,20 @@ def test_rejects_invalid_pdf_and_unsafe_office_archives(tmp_path):
     with zipfile.ZipFile(office, 'w') as archive:
         archive.writestr('word/document.xml', '<document/>')
         archive.writestr('word/vbaProject.bin', b'macro')
-    with pytest.raises(ValueError, match='Macro'):
+    with pytest.raises(ValueError, match='Macros'):
         conversion.validate_input(office, 'word-to-pdf')
     with pytest.raises(ValueError, match='does not match'):
         conversion.validate_input(office, 'excel-to-pdf')
+    with zipfile.ZipFile(office, 'w') as archive:
+        archive.writestr('word/document.xml', '<document/>')
+        archive.writestr('word/_rels/document.xml.rels', '<Relationships><Relationship TargetMode="External" Target="file:///etc/passwd"/></Relationships>')
+    with pytest.raises(ValueError, match='external references'):
+        conversion.validate_input(office, 'word-to-pdf')
+    with zipfile.ZipFile(office, 'w') as archive:
+        archive.writestr('word/document.xml', '<document/>')
+        archive.writestr('../escape', 'bad')
+    with pytest.raises(ValueError, match='invalid archive path'):
+        conversion.validate_input(office, 'word-to-pdf')
 
 
 def test_ghostscript_uses_allowlisted_preset_without_shell(tmp_path, monkeypatch):

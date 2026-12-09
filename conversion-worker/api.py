@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import shutil
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
 from redis import Redis
 from rq import Queue
 from rq.exceptions import NoSuchJobError
@@ -19,9 +21,20 @@ from config import JOBS_DIR, JOB_TIMEOUT, JOB_TTL, MAX_BYTES, MAX_QUEUED, OPERAT
 from conversion import LANGUAGES, PRESETS
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+allowed_origins = [origin.strip() for origin in os.environ.get('CONVERSION_ALLOWED_ORIGINS', '').split(',') if origin.strip() and origin.strip() != '*']
+app.add_middleware(CORSMiddleware, allow_origins=allowed_origins, allow_methods=['GET', 'POST'], allow_headers=['Authorization', 'Content-Type'], allow_credentials=False)
 redis = Redis.from_url(REDIS_URL)
 queue = Queue('conversions', connection=redis)
 upload_slots = asyncio.Semaphore(4)
+
+
+@app.middleware('http')
+async def prevent_job_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith('/jobs/'):
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 def authorized_job(job_id: str, authorization: str | None) -> Job:
@@ -110,7 +123,7 @@ def job_status(job_id: str, authorization: str | None = Header(default=None)) ->
     status = job.get_status(refresh=True).value
     response = {'id': job_id, 'status': status, 'stage': job.meta.get('stage', 'queued')}
     if status == 'failed':
-        response['error'] = 'Conversion failed. Check that the document and selected operation are supported.'
+        response['error'] = job.meta.get('error', 'Conversion failed. Check that the document and selected operation are supported.')
     return response
 
 

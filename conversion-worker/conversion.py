@@ -1,11 +1,14 @@
 import subprocess
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 from config import MAX_OUTPUT_BYTES, OPERATIONS
 
 PRESETS = {'screen': '/screen', 'ebook': '/ebook', 'printer': '/printer', 'prepress': '/prepress'}
-LANGUAGES = {'eng'}
+LANGUAGES = {'eng', 'spa', 'fra', 'deu', 'por', 'ita', 'ind'}
 
 
 def validate_input(path: Path, operation: str) -> None:
@@ -28,9 +31,18 @@ def validate_input(path: Path, operation: str) -> None:
                 raise ValueError('Office document expands beyond the allowed size.')
             if any(entry.file_size > 100 * 1024 * 1024 or (entry.file_size > 1024 * 1024 and entry.file_size > max(entry.compress_size, 1) * 200) for entry in entries):
                 raise ValueError('Office document contains an oversized archive entry.')
-            if any('vbaproject.bin' in name.lower() or '/externallinks/' in name.lower() for name in names):
-                raise ValueError('Macro-enabled documents and external workbook links are not supported.')
-    except zipfile.BadZipFile as exc:
+            if any('vbaproject.bin' in name.lower() or '/externallinks/' in name.lower() or '/embeddings/' in name.lower() for name in names):
+                raise ValueError('Macros, external workbook links and embedded objects are not supported.')
+            if any(PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts or '\\' in name for name in names):
+                raise ValueError('Office document contains an invalid archive path.')
+            relationships = [entry for entry in entries if entry.filename.lower().endswith('.rels')]
+            if sum(entry.file_size for entry in relationships) > 5 * 1024 * 1024:
+                raise ValueError('Office relationships are too large.')
+            for entry in relationships:
+                root = ElementTree.fromstring(archive.read(entry))
+                if any(element.attrib.get('TargetMode', '').lower() == 'external' for element in root.iter()):
+                    raise ValueError('Office documents with external references are not supported.')
+    except (zipfile.BadZipFile, ElementTree.ParseError, DefusedXmlException) as exc:
         raise ValueError('Invalid Office document.') from exc
 
 

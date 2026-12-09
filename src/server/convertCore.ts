@@ -1,12 +1,9 @@
 import { convertRichDocumentToPdf } from '../lib/richPdfRenderer';
 import { sanitizeOutputName } from '../lib/pdfUtils';
 
-export const SERVER_CONVERT_OPERATIONS = new Set([
-  'word-to-pdf',
-  'powerpoint-to-pdf',
-  'excel-to-pdf',
-  'html-to-pdf',
-]);
+export const SERVER_CONVERT_OPERATIONS = new Set(['html-to-pdf']);
+
+export class ConversionUnavailableError extends Error {}
 
 export interface ConvertFilePayload {
   buffer: Uint8Array;
@@ -30,14 +27,7 @@ export async function executeServerConversion(
   htmlPayload?: string
 ): Promise<ConvertOperationResult> {
   if (!SERVER_CONVERT_OPERATIONS.has(operation)) {
-    return {
-      kind: 'json',
-      json: {
-        ok: true,
-        operation,
-        message: 'Operation verified. Client-side WebAssembly engine handles this workflow locally.',
-      },
-    };
+    throw new ConversionUnavailableError('This conversion requires the configured document worker.');
   }
 
   const rawBytes = file

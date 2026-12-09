@@ -174,7 +174,7 @@ const HOME_FAQS = [
   {
     question: 'Are my PDF documents private when using GiantPDF?',
     answer:
-      'Core tools including Merge, Split, Compress, Rotate, Watermark, Sign, Redact, Protect, Unlock, and OCR run directly inside your browser.',
+      'Many editing tools run in your browser. Compression, OCR, and selected conversions upload documents to a conversion server.',
   },
   {
     question: 'Is GiantPDF free to use?',
@@ -247,7 +247,7 @@ export function HomePage() {
               Everything you need to edit, convert, and manage PDFs
             </h1>
             <p className="mt-3.5 text-base sm:text-[19px] text-[#52525B] leading-[1.55] max-w-[760px] mx-auto">
-              Merge, split, compress, convert, sign, and protect your documents directly in the browser—fast, completely free, and effortless from the very first click.
+              Merge, split, sign, and protect documents in your browser. Compression and selected conversions use a server worker.
             </p>
           </div>
 

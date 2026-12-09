@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { PdfToolDefinition } from '../data/tools';
 import {
-  compressPdf,
   ImageItem,
   imagesToPdf,
   mergePdfDocuments,
@@ -35,11 +34,9 @@ import {
   cropPdfMargins,
   generateSampleImageFile,
   generateSamplePdf,
-  ocrPdf,
   officeOrHtmlToPdf,
   OverlayAnnotation,
   pdfToJpgZip,
-  pdfToOfficeOrPdfA,
   protectOrUnlockPdf,
   repairPdf,
 } from '../lib/pdfEngine';
@@ -53,6 +50,7 @@ import {
 import { buildDocxFromPages, buildPptxFromPages, buildXlsxFromPages } from '../lib/officeBuilders';
 import { CanvasOverlayPanel } from './CanvasOverlayPanel';
 import { FileUploader } from './FileUploader';
+import { runWorkerConversion, WORKER_TOOLS, type WorkerStage } from '../lib/conversionWorker';
 
 const SAMPLE_HTML_SNIPPET = `<!DOCTYPE html>
 <html>
@@ -75,10 +73,12 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
   const addMoreInputRef = useRef<HTMLInputElement | null>(null);
   const compareLeftInputRef = useRef<HTMLInputElement | null>(null);
   const compareRightInputRef = useRef<HTMLInputElement | null>(null);
+  const activeProcessRef = useRef<AbortController | null>(null);
 
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [workerStage, setWorkerStage] = useState<WorkerStage>('uploading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draggedPageIdx, setDraggedPageIdx] = useState<number | null>(null);
 
@@ -124,6 +124,8 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool.slug]);
 
+  useEffect(() => () => { activeProcessRef.current?.abort(); }, []);
+
   const imageItemsRef = useRef<ImageItem[]>([]);
   imageItemsRef.current = imageItems;
 
@@ -144,6 +146,9 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
   }
 
   function resetWorkspace() {
+    activeProcessRef.current?.abort();
+    activeProcessRef.current = null;
+    setProcessing(false);
     if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     revokeImagePreviews(imageItems);
     setDownloadUrl(null);
@@ -161,6 +166,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
     setSplitMode('range');
   }
 
+  const isWorkerTool = WORKER_TOOLS.has(tool.slug);
   const isImageInput = tool.slug === 'jpg-to-pdf';
   const isOfficeInput = ['word-to-pdf', 'powerpoint-to-pdf', 'excel-to-pdf', 'html-to-pdf'].includes(tool.slug);
   const isOverlayTool = ['edit-pdf', 'sign-pdf', 'redact-pdf', 'crop-pdf'].includes(tool.slug);
@@ -174,6 +180,9 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
     setLoadingFiles(true);
 
     try {
+      if (isWorkerTool && incoming.some((file) => !file.size || file.size > 50 * 1024 * 1024)) {
+        throw new Error('Choose a non-empty file no larger than 50 MB.');
+      }
       if (isImageInput) {
         const addedItems: ImageItem[] = incoming.map((file) => ({
           id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -321,6 +330,8 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
     setErrorMsg(null);
     setProcessing(true);
     setProgress(5);
+    const controller = new AbortController();
+    activeProcessRef.current = controller;
 
     try {
       let output: ProcessResult;
@@ -361,7 +372,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
 
         case 'compress-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document to compress.');
-          output = await compressPdf(primaryDoc, compressionLevel, setProgress);
+          output = await runWorkerConversion({ operation: tool.slug, file: primaryDoc.file, compression: compressionLevel, signal: controller.signal, onStage: setWorkerStage });
           break;
 
         case 'repair-pdf':
@@ -371,7 +382,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
 
         case 'ocr-pdf':
           if (!primaryDoc) throw new Error('Upload a PDF document for OCR recognition.');
-          output = await ocrPdf(primaryDoc, ocrLang, setProgress);
+          output = await runWorkerConversion({ operation: tool.slug, file: primaryDoc.file, language: ocrLang, signal: controller.signal, onStage: setWorkerStage });
           break;
 
         case 'jpg-to-pdf':
@@ -387,7 +398,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
         case 'powerpoint-to-pdf':
         case 'excel-to-pdf':
           if (rawFiles.length === 0) throw new Error('Upload a document file to convert.');
-          output = await officeOrHtmlToPdf(tool.slug, rawFiles[0], undefined, setProgress);
+          output = await runWorkerConversion({ operation: tool.slug, file: rawFiles[0], signal: controller.signal, onStage: setWorkerStage });
           break;
 
         case 'html-to-pdf':
@@ -406,23 +417,19 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
 
         case 'pdf-to-word':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'word', setProgress);
+          output = await runWorkerConversion({ operation: tool.slug, file: primaryDoc.file, signal: controller.signal, onStage: setWorkerStage });
           break;
 
         case 'pdf-to-excel':
           if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'excel', setProgress);
+          output = await runWorkerConversion({ operation: tool.slug, file: primaryDoc.file, signal: controller.signal, onStage: setWorkerStage });
           break;
 
         case 'pdf-to-powerpoint':
-          if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'powerpoint', setProgress);
-          break;
+          throw new Error('PDF to PowerPoint is unavailable until a layout-preserving conversion engine is configured.');
 
         case 'pdf-to-pdfa':
-          if (!primaryDoc) throw new Error('Upload a PDF document.');
-          output = await pdfToOfficeOrPdfA(primaryDoc, 'pdfa', setProgress);
-          break;
+          throw new Error('PDF/A conversion is unavailable until a compliant conversion and validation engine is configured.');
 
         case 'rotate-pdf': {
           if (!primaryDoc) throw new Error('Upload a PDF document.');
@@ -507,14 +514,18 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
           throw new Error(`Unsupported tool slug: ${tool.slug}`);
       }
 
+      if (activeProcessRef.current !== controller) return;
       if (downloadUrl) URL.revokeObjectURL(downloadUrl);
       const url = URL.createObjectURL(output.blob);
       setDownloadUrl(url);
       setResult(output);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'An unexpected error occurred while processing.');
+      if (activeProcessRef.current === controller) setErrorMsg(err instanceof Error ? err.message : 'An unexpected error occurred while processing.');
     } finally {
-      setProcessing(false);
+      if (activeProcessRef.current === controller) {
+        activeProcessRef.current = null;
+        setProcessing(false);
+      }
     }
   }
 
@@ -619,6 +630,18 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
         aria-label={`Add additional files for ${tool.name}`}
       />
 
+      {isWorkerTool && !result && (
+        <p className="mb-5 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm leading-relaxed text-neutral-700">
+          This tool uploads your file to a conversion server for processing. Temporary files are stored on the server and cleaned up while the service is running; the maximum upload size is 50 MB. Office files with macros, embedded objects, or external links are not supported. Conversion requires a configured worker service.
+        </p>
+      )}
+
+      {['pdf-to-powerpoint', 'pdf-to-pdfa'].includes(tool.slug) && !result && (
+        <p role="status" className="mb-5 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm leading-relaxed text-neutral-700">
+          This tool is temporarily unavailable while a suitable conversion and validation engine is prepared.
+        </p>
+      )}
+
       {/* HTML to PDF mode tabs when empty or editing */}
       {tool.slug === 'html-to-pdf' && !result && (
         <div className="mb-6 flex items-center gap-2 p-1 bg-neutral-100 rounded-lg w-fit">
@@ -662,7 +685,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="font-semibold text-emerald-700">
-                      Saved {calculateReductionPercent(result.inputBytes, result.outputBytes)}%
+                      {result.outputBytes >= result.inputBytes ? 'No size reduction' : `Saved ${calculateReductionPercent(result.inputBytes, result.outputBytes)}%`}
                     </span>
                   </>
                 )}
@@ -1271,6 +1294,7 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
                 <option value="deu">German (deu)</option>
                 <option value="por">Portuguese (por)</option>
                 <option value="ita">Italian (ita)</option>
+                <option value="ind">Indonesian (ind)</option>
               </select>
             </div>
           )}
@@ -1596,15 +1620,17 @@ export function Workspace({ tool }: { tool: PdfToolDefinition }) {
           {processing && (
             <div className="space-y-1.5" role="status" aria-live="polite">
               <div className="flex justify-between text-xs font-medium text-neutral-600">
-                <span>Processing in browser...</span>
-                <span className="font-mono tabular-nums">{progress}%</span>
+                <span>{isWorkerTool ? ({ uploading: 'Uploading file…', queued: 'Waiting in queue…', analyzing: 'Analyzing document…', converting: 'Converting document…', finalizing: 'Finalizing file…', downloading: 'Retrieving result…' } as const)[workerStage] : 'Processing in browser...'}</span>
+                {!isWorkerTool && <span className="font-mono tabular-nums">{progress}%</span>}
               </div>
-              <div className="w-full h-2 bg-neutral-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-[#E5322D] transition-all duration-200"
-                  style={{ width: `${Math.max(8, progress)}%` }}
-                />
-              </div>
+              {!isWorkerTool && (
+                <div className="w-full h-2 bg-neutral-200 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#E5322D] transition-all duration-200"
+                    style={{ width: `${Math.max(8, progress)}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
 

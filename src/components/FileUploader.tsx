@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Loader2, Sparkles, UploadCloud } from 'lucide-react';
 import { PdfToolDefinition } from '../data/tools';
 import { validateAcceptedFiles } from '../lib/pdfUtils';
+import { WORKER_TOOLS } from '../lib/conversionWorker';
 
 export interface FileUploaderProps {
   tool: PdfToolDefinition;
@@ -109,7 +110,7 @@ export function FileUploader({
       </p>
 
       <div className="mt-3 text-xs text-neutral-500 font-mono">
-        {isImageInput ? 'JPG · PNG · WEBP' : isPdfPrimary ? 'PDF · Max 100 MB client-side' : 'Document · Browser & API ready'}
+        {WORKER_TOOLS.has(tool.slug) ? 'Server processing · Max 50 MB' : isImageInput ? 'JPG · PNG · WEBP' : isPdfPrimary ? 'PDF · Client-side processing' : 'Document'}
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">

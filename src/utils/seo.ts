@@ -68,7 +68,7 @@ const STATIC_ROUTE_META: Record<string, Omit<PageMetaConfig, 'canonicalUrl' | 's
   '/': {
     title: 'GiantPDF – Online PDF Free | Fast Document Suite',
     description:
-      'Online PDF Free: merge, split, compress, convert, OCR, edit, and sign PDF files with GiantPDF. Fast browser-first processing with strict privacy.',
+      'Merge, split, edit, and sign PDFs in your browser, or use a server worker for selected conversions, compression, and OCR.',
   },
   '/about': {
     title: 'About GiantPDF – Privacy-First PDF Productivity Platform',
@@ -78,7 +78,7 @@ const STATIC_ROUTE_META: Record<string, Omit<PageMetaConfig, 'canonicalUrl' | 's
   '/privacy-policy': {
     title: 'Security & Privacy Policy | GiantPDF',
     description:
-      'GDPR & CCPA compliant privacy policy detailing GiantPDF local browser processing, TLS 1.3 encryption, zero inspection, and automatic 1-hour server file deletion.',
+      'Learn which GiantPDF tools process files locally and which use temporary server-side processing.',
   },
   '/terms': {
     title: 'Terms of Service | GiantPDF',
